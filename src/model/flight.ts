@@ -179,6 +179,8 @@ export class Flight {
   private readonly history = new Float64Array(HISTORY * 5);
   private steps = 0;
   private readonly accel = new Float64Array(N);
+  /** bends and twists halfway through the step */
+  private readonly now = { bend: [0, 0], bendSpeed: [0, 0], twist: [0, 0], twistSpeed: [0, 0] };
   private readonly M = new Float64Array(N * N);
   private readonly b = new Float64Array(N);
   private readonly J = new Float64Array(N);
@@ -355,6 +357,23 @@ export class Flight {
     const air: Vec[] = [NONE, NONE, NONE, NONE];
     if (wind) for (let k = 0; k < 4; k++) air[k] = this.toBody(wind(k));
     const speed = Math.max(2, Math.hypot(V[0] - air[0][0], V[1] - air[0][1], V[2] - air[0][2]));
+    // the air is met as the bird moves halfway through the step, reckoned from the last one
+    const { accel, w } = this;
+    const half = this.imposed ? 0 : dt / 2;
+    const start = [this.crank, this.crankSpeed, w[0], w[1], w[2]];
+    V[0] += half * (accel[0] - w[1] * V[2] + w[2] * V[1]);
+    V[1] += half * (accel[1] - w[2] * V[0] + w[0] * V[2]);
+    V[2] += half * (accel[2] - w[0] * V[1] + w[1] * V[0]);
+    for (let k = 0; k < 3; k++) w[k] += half * accel[3 + k];
+    this.crank += half * this.crankSpeed;
+    this.crankSpeed += half * accel[6];
+    for (let h = 0; h < 2; h++) {
+      const [bends, twists] = [(dt / 2) * accel[7 + h], (dt / 2) * accel[9 + h]];
+      this.now.bend[h] = this.bend[h] + (dt / 2) * (this.bendSpeed[h] + bends);
+      this.now.bendSpeed[h] = this.bendSpeed[h] + bends;
+      this.now.twist[h] = this.twist[h] + (dt / 2) * (this.twistSpeed[h] + twists);
+      this.now.twistSpeed[h] = this.twistSpeed[h] + twists;
+    }
     const flap = this.wingAngle(this.crank);
     this.M.fill(0);
     this.b.fill(0);
@@ -364,9 +383,10 @@ export class Flight {
     this.washAtTail(dt, speed, flap[1] * this.crankSpeed);
     this.torque = -this.b[6];
     this.pushOnBody(air[0], air[3]);
+    this.motor(dt, duty);
+    [this.crank, this.crankSpeed, w[0], w[1], w[2]] = start;
     if (this.hasGround) this.ground(dt, flap[0]);
     this.bodyMass();
-    this.motor(dt, duty);
     if (this.imposed) this.solveWings(this.imposed);
     else solveSymmetric(this.M, this.b, N);
     this.move(dt);
@@ -383,7 +403,8 @@ export class Flight {
     for (let i = 0; i < STRIPS; i++) {
       const s = this.places[i];
       const side = s.left ? -1 : 1;
-      const twist = this.twist[s.left ? 1 : 0] * s.twist;
+      const h = s.left ? 1 : 0;
+      const twist = this.now.twist[h] * s.twist;
       const st = Math.sin(twist);
       const ct = Math.cos(twist);
       const { front, chord, normal, sweep, wind } = s;
@@ -396,7 +417,7 @@ export class Flight {
       } else {
         sn = sin;
         cs = cos;
-        const up = n0 + s.bend * this.bend[s.left ? 1 : 0];
+        const up = n0 + s.bend * this.now.bend[h];
         front[0] = -bx;
         front[1] = side * (hinge[0] + s.r * cos - up * sin);
         front[2] = hinge[1] + s.r * sin + up * cos - bz;
@@ -415,7 +436,7 @@ export class Flight {
       const z = front[2] + back * chord[2];
       const a = air[s.left ? 2 : 1];
       wind[0] = a[0] - V[0] - (w[1] * z - w[2] * y);
-      const bending = s.bend * this.bendSpeed[s.left ? 1 : 0];
+      const bending = s.bend * this.now.bendSpeed[h];
       wind[1] = a[1] - V[1] - (w[2] * x - w[0] * z) - sweep[1] * flapping + side * sn * bending;
       wind[2] = a[2] - V[2] - (w[0] * y - w[1] * x) - sweep[2] * flapping - cs * bending;
       let wash = 0;
@@ -450,6 +471,7 @@ export class Flight {
     const cos = Math.cos(angle);
     const flapping = slope * this.crankSpeed;
     const flapGain = bend * this.crankSpeed * this.crankSpeed;
+    const half = dt / 2;
     const g = this.toBody([0, 0, -G]);
     const beat = this.crankSpeed / 2 / Math.PI / this.bird.stall.beat;
     const most = this.stalls ? this.bird.stall.cn * (1 + beat * beat) : 0;
@@ -462,7 +484,7 @@ export class Flight {
       const h = s.left ? 1 : 0;
       const side = s.left ? -1 : 1;
       const { front, chord, normal: n, sweep, wind } = s;
-      const twistSpeed = s.still ? 0 : this.twistSpeed[h] * s.twist;
+      const twistSpeed = s.still ? 0 : this.now.twistSpeed[h] * s.twist;
       const square = s.square - twistSpeed * 0.75 * s.c;
       const bellied = 2 * this.belly[i] * s.along;
       const settled = s.lift * (square + bellied);
@@ -493,11 +515,12 @@ export class Flight {
         const couple = AIR * this.load[h] * s.dr * s.along * s.lift * bellied * (0.5 - fit.pushPoint) * s.c;
         b[4] -= couple * cos;
         b[5] -= couple * side * sin;
-        // the push behind the spar twists the wing; more twist, less push: counted in within the step
+        // the push behind the spar twists the wing; more twist, less push: what changes within the step is counted in
         b[9 + h] += s.twist * (lift * back + couple);
         const eases = AIR * this.load[h] * s.dr * Math.max(s.along, 0) * s.lift * fit.quick * back * s.twist * s.twist;
-        M[(9 + h) * (N + 1)] += dt * eases * (0.75 * s.c + dt * s.along) + s.m * (s.mx * s.twist) ** 2;
-        b[9 + h] -= dt * eases * s.along * this.twistSpeed[h];
+        const change = half * eases * (0.75 * s.c + half * s.along);
+        M[(9 + h) * (N + 1)] += change + s.m * (s.mx * s.twist) ** 2;
+        b[9 + h] += change * accel[9 + h];
       }
 
       // the air carried along: a mass that counts only square to the strip
@@ -568,16 +591,20 @@ export class Flight {
       this.addMass(m, mx, my, mz, sy * slope, sz * slope, 7 + h, -side * sin * s.bendMass, cos * s.bendMass);
     }
     for (let h = 0; h < 2; h++) {
-      // springs as they will be at the end of the step
+      // springs halfway through the step, with what this step's own speeding up changes
       const stiff = this.bird.wing.spar * fit.spar * (this.case.stiff ?? 1);
-      b[7 + h] -= stiff * (this.bend[h] + (fit.sparDamping + dt) * this.bendSpeed[h]);
-      M[(7 + h) * (N + 1)] += dt * stiff * (fit.sparDamping + dt) + 1e-9;
+      let change = half * stiff * (fit.sparDamping + half);
+      b[7 + h] += change * accel[7 + h] - stiff * (this.now.bend[h] + fit.sparDamping * this.now.bendSpeed[h]);
+      M[(7 + h) * (N + 1)] += change + 1e-9;
       const sail = Math.pow(this.case.stiff ?? 1, fit.sailPower);
-      const e = this.twist[h] - fit.twistRest;
+      const e = this.now.twist[h] - fit.twistRest;
       const steep = sail * (fit.twistSoft + 3 * fit.twistStop * e * e);
-      b[9 + h] -=
-        sail * (fit.twistSoft * e + fit.twistStop * e * e * e) + (fit.twistDamping + dt * steep) * this.twistSpeed[h];
-      M[(9 + h) * (N + 1)] += dt * (fit.twistDamping + dt * steep) + 1e-9;
+      change = half * (fit.twistDamping + half * steep);
+      b[9 + h] +=
+        change * accel[9 + h] -
+        sail * (fit.twistSoft * e + fit.twistStop * e * e * e) -
+        fit.twistDamping * this.now.twistSpeed[h];
+      M[(9 + h) * (N + 1)] += change + 1e-9;
     }
     this.steps++;
   }
@@ -738,8 +765,9 @@ export class Flight {
     const passed = this.torque > 0 ? this.case.gears : 1 / this.case.gears;
     this.b[6] += passed * turn * m.ratio;
     // the back voltage that rises within this step is counted in, which keeps the step calm
-    const back = d > 0 ? (dt * (this.Kt * m.ratio) ** 2) / ohm : 0;
+    const back = d > 0 ? (dt * (this.Kt * m.ratio) ** 2) / ohm / 2 : 0;
     this.M[6 * N + 6] += passed * (m.jm * m.ratio * m.ratio + back);
+    this.b[6] += passed * back * this.accel[6];
     this.watts = ((I * d) / m.esc) * this.volts;
     const mAh = (((I * d) / m.esc) * dt) / 3.6;
     this.usedMah += mAh;
@@ -832,10 +860,10 @@ export class Flight {
     this.crankSpeed += b[6] * dt;
     this.accel.set(b);
     for (let h = 0; h < 2; h++) {
+      this.twist[h] = clamp(this.twist[h] + (this.twistSpeed[h] + (b[9 + h] * dt) / 2) * dt, -1.3, 1.3);
       this.twistSpeed[h] = clamp(this.twistSpeed[h] + b[9 + h] * dt, -60, 60);
-      this.twist[h] = clamp(this.twist[h] + this.twistSpeed[h] * dt, -1.3, 1.3);
+      this.bend[h] = clamp(this.bend[h] + (this.bendSpeed[h] + (b[7 + h] * dt) / 2) * dt, -0.5, 0.5);
       this.bendSpeed[h] = clamp(this.bendSpeed[h] + b[7 + h] * dt, -60, 60);
-      this.bend[h] = clamp(this.bend[h] + this.bendSpeed[h] * dt, -0.5, 0.5);
     }
     this.t += dt;
   }

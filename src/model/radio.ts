@@ -21,15 +21,15 @@ export const RADIO_DELAY = 0.04;
 /** Tail angles, degrees, for the sticks: both halves for the nose, opposite ways for the turn. */
 export function mixTail(bird: Bird, c: Command): [number, number] {
   const t = bird.throws;
-  const nose = t.middle + (c.pitch > 0 ? c.pitch * (t.up - t.middle) : c.pitch * (t.middle - t.down));
+  const nose = t.middle + c.pitch * t.nose;
   const turn = clamp(c.roll + c.yaw, -1, 1) * t.roll;
   return [clamp(nose + turn, t.down, t.up), clamp(nose - turn, t.down, t.up)];
 }
 
-/** Tail angle of one half for a channel that was mixed in the radio. */
+/** Tail angle of one half for a channel that was mixed in the radio: its end is both sticks full over. */
 export function channelToTail(bird: Bird, channel: number): number {
   const t = bird.throws;
-  return t.middle + (channel > 0 ? channel * (t.up - t.middle) : channel * (t.middle - t.down));
+  return clamp(t.middle + channel * (t.nose + t.roll), t.down, t.up);
 }
 
 /** Radio delay, then a servo that turns at its own speed and ignores very small changes. */

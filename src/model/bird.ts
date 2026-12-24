@@ -156,8 +156,8 @@ export interface Bird {
   };
   cell: { soc: number[]; volt: number[] };
   servo: { speed: number; gap: number };
-  /** tail halves, degrees, rear edge up is positive */
-  throws: { middle: number; up: number; down: number; roll: number };
+  /** tail halves, degrees, rear edge up is positive: sticks let go, the ends, what a full stick adds to each half */
+  throws: { middle: number; up: number; down: number; nose: number; roll: number };
   /** the still wing stalls at this push, and how fast it must beat not to */
   stall: { cn: number; beat: number };
   /** what touches the ground first: [back, up] */
@@ -205,7 +205,7 @@ function complete(b: Loose): Loose {
     wing: { ...wing, spar: wing.spar ?? 100 * k ** 4 },
     tail: { ...tail, side: tail.side ?? 0.02 },
     servo: { speed: 400, gap: 0.4, ...own("servo") },
-    throws: { middle: 8, up: 35, down: -20, roll: 10, ...own("throws") },
+    throws: { middle: 8, up: 35, down: -20, nose: 12, roll: 20, ...own("throws") },
     stall: { cn: 1, beat: 1.5 / v, ...own("stall") },
     hull: {
       nose: [cg[0] - 0.22 * k, 0.05 * k],
@@ -258,7 +258,16 @@ export function birdProblems(data: unknown): string[] {
     "fin.z",
   ])
     need(k, number, "a number");
-  for (const k of ["throws.middle", "throws.up", "throws.down", "throws.roll", "servo.speed", "servo.gap", "stall.cn"])
+  for (const k of [
+    "throws.middle",
+    "throws.up",
+    "throws.down",
+    "throws.nose",
+    "throws.roll",
+    "servo.speed",
+    "servo.gap",
+    "stall.cn",
+  ])
     need(k, number, "a number");
   for (const k of ["launch.speed", "launch.pitch", "launch.throttle", "launch.tail"]) need(k, number, "a number");
   need("stall.beat", positive, "a number above 0");

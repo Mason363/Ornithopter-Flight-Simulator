@@ -23,7 +23,7 @@ Needed:
 | `cell`                    | `soc`, `volt`: resting volts of one cell                                                                                                                                            |
 | `sets`                    | what nobody knows yet, one entry per case: `load` factor on the air's push, `mass`, `CdA`, `gears`, `ohm`, `x`, `rint`, `stiff`, `end`                                              |
 
-Optional: `span`, `about`, `servo` (`speed` deg/s, `gap` deg), `throws` (`middle` `up` `down` `roll`, deg), `launch` (`speed` `pitch` `throttle` `tail`), `hull` (first to touch the ground), `breaks` (m/s), `stall`, `wing.spar` (stiffness), `motor.end` (throttle end point), `fit` (see [flight-model.md](flight-model.md)), `shape` (file with its looks).
+Optional: `span`, `about`, `servo` (`speed` deg/s, `gap` deg), `throws` (deg of each tail half: `middle` with the sticks let go, `up` and `down` the ends, `nose` and `roll` what a full stick adds), `launch` (`speed` `pitch` `throttle` `tail`), `hull` (first to touch the ground), `breaks` (m/s), `stall`, `wing.spar` (stiffness), `motor.end` (throttle end point), `fit` (see [flight-model.md](flight-model.md)), `shape` (file with its looks).
 
 A smaller or larger bird with the same habits:
 

@@ -120,9 +120,13 @@ describe("flight model", () => {
 describe("radio and servos", () => {
   it("mix nose and turn: stick right lifts the right half", () => {
     const [r, l] = mixTail(bird, { roll: 1, pitch: 0, yaw: 0, throttle: 0 });
-    expect(r - l).toBeCloseTo(2 * bird.throws.roll);
-    expect(mixTail(bird, { roll: 0, pitch: 1, yaw: 0, throttle: 0 })).toEqual([bird.throws.up, bird.throws.up]);
-    expect(mixTail(bird, { roll: 0, pitch: -1, yaw: 0, throttle: 0 })).toEqual([bird.throws.down, bird.throws.down]);
+    const t = bird.throws;
+    expect(r).toBeCloseTo(Math.min(t.up, t.middle + t.roll));
+    expect(l).toBeCloseTo(t.middle - t.roll);
+    const { middle, nose, up } = bird.throws;
+    expect(mixTail(bird, { roll: 0, pitch: 1, yaw: 0, throttle: 0 })).toEqual([middle + nose, middle + nose]);
+    expect(mixTail(bird, { roll: 0, pitch: -1, yaw: 0, throttle: 0 })).toEqual([middle - nose, middle - nose]);
+    expect(mixTail(bird, { roll: 1, pitch: 1, yaw: 0, throttle: 0 })[0]).toBe(up);
   });
   it("arrive late and no faster than the servo turns", () => {
     const s = new Servos(bird, 0.04);
