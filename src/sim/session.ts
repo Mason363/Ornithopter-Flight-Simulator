@@ -48,6 +48,8 @@ export const REST: Command = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
 
 /** Where it is thrown from: a helper three metres in front of the pilot, or the bird would fill the picture. */
 const HAND: Vec = [-3, 1, 1.9];
+/** The arm brings it up to speed within this time, s: 7 m/s over .9 m. */
+const THROW = 0.25;
 /** Further away than this nobody sees which way it is banked. */
 export const FAR = 250;
 
@@ -71,6 +73,8 @@ export class Session {
   private owed = 0;
   private sampled = -1;
   private clock = 0;
+  /** seconds since the arm began to move */
+  private arm = -1;
 
   constructor(bird: Bird, setup: SessionSetup) {
     this.bird = bird;
@@ -115,13 +119,9 @@ export class Session {
     }
   }
 
+  /** The arm starts to move; a quarter of a second later the bird is in the air. */
   launch(): void {
-    if (this.phase !== "hand") return;
-    const l = this.bird.launch;
-    this.phase = "air";
-    this.flight.t = 0;
-    this.flight.v[0] = -l.speed;
-    this.flight.touch = null;
+    if (this.phase === "hand" && this.arm < 0) this.arm = 0;
   }
 
   /** Real time that has passed; flown in whole steps. */
@@ -157,11 +157,18 @@ export class Session {
 
   private hold(): void {
     const f = this.flight;
+    const l = this.bird.launch;
+    if (this.arm >= 0) this.arm += STEP;
+    const now = clamp(this.arm / THROW, 0, 1);
     f.p.set(HAND);
-    f.v.fill(0);
+    f.p[0] -= (l.speed * THROW * now * now) / 2;
+    f.v.set([-l.speed * now, 0, 0]);
     f.w.fill(0);
-    f.R.set(attitude(this.bird.launch.pitch, 0, 0));
+    f.R.set(attitude(l.pitch, 0, 0));
     f.touch = null;
+    if (now < 1) return;
+    f.t = 0;
+    this.phase = "air";
   }
 
   private sample(): void {

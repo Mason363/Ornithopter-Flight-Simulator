@@ -15,6 +15,8 @@ import { attitude, clamp, interpolate, RAD, solveSymmetric } from "./math.ts";
 export const G = 9.81;
 export const AIR = 1.225;
 /** The step everything is flown with, s. */
+/** Push of a flat plate square to the air, against its area and the air's speed (Hoerner, 2D: 1.98). */
+const PLATE = 2;
 export const STEP = 1 / 500;
 
 const PER_WING = 7;
@@ -493,13 +495,17 @@ export class Flight {
       this.history[now + 2 * h + (s.still || s.r < length / 2 ? 0 : 1)] += vortex * s.dr;
 
       let force = AIR * this.load[h] * vortex * s.dr;
+      let flat = 0;
       if (most) {
         const q = s.along * s.along + s.square * s.square + 0.01;
         const cn = (2 * Math.abs(s.along * vortex)) / q / s.c / most;
         force /= Math.pow(1 + cn * cn * cn * cn, 0.25);
+        // moved flat through the air a plate meets a drag of 2; it fades out as the air comes along the chord
+        const across = (s.square * s.square) / q;
+        flat = ((AIR * PLATE * this.load[h]) / 2) * s.c * s.dr * square * Math.abs(square) * across * across;
       }
       const back = fit.pushPoint * s.c;
-      const lift = force * s.along;
+      const lift = force * s.along + flat;
       // some of the pull at the front edge is kept; the belly leans the push of the front half backwards
       const share = force * (1 - (s.lift * bellied) / (vortex || 1));
       const pull = share * (2 * this.belly[i] * s.along - fit.suction * square);
@@ -508,11 +514,13 @@ export class Flight {
         at[k] = front[k] + back * chord[k];
       }
       this.push(at, f);
-      if (!s.still) {
+      if (s.still) b[4] -= flat * (0.5 - fit.pushPoint) * s.c;
+      else {
         b[6] += (sweep[1] * f[1] + sweep[2] * f[2]) * slope;
         b[7 + h] += s.bend * (cos * f[2] - side * sin * f[1]);
         // the belly's share of the push sits at half the chord
-        const couple = AIR * this.load[h] * s.dr * s.along * s.lift * bellied * (0.5 - fit.pushPoint) * s.c;
+        const belly = AIR * this.load[h] * s.dr * s.along * s.lift * bellied;
+        const couple = (belly + flat) * (0.5 - fit.pushPoint) * s.c;
         b[4] -= couple * cos;
         b[5] -= couple * side * sin;
         // the push behind the spar twists the wing; more twist, less push: what changes within the step is counted in
