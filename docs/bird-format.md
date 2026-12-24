@@ -1,6 +1,6 @@
 # Bird file
 
-`birds/NAME/bird.json`. Menu, Bird, Add opens one without rebuilding. SI units, angles in degrees unless noted. Axes: x to the rear, y to the bird's right, z up; places are measured from the spar (x) and the crank axles (z).
+`birds/NAME/bird.json`. Bird, + opens one without rebuilding. SI units, angles in degrees unless noted. Axes: x to the rear, y to the bird's right, z up; places are measured from the spar (x) and the crank axles (z).
 
 Needed:
 
@@ -23,7 +23,7 @@ Needed:
 | `cell`                    | `soc`, `volt`: resting volts of one cell                                                                                                                                            |
 | `sets`                    | what nobody knows yet, one entry per case: `load` factor on the air's push, `mass`, `CdA`, `gears`, `ohm`, `x`, `rint`, `stiff`, `end`                                              |
 
-Optional: `span`, `about`, `servo` (`speed` deg/s, `gap` deg), `throws` (deg of each tail half: `middle` with the sticks let go, `up` and `down` the ends, `nose` and `roll` what a full stick adds), `launch` (`speed` `pitch` `throttle` `tail`), `hull` (first to touch the ground), `breaks` (m/s), `stall`, `wing.spar` (stiffness), `motor.end` (throttle end point), `fit` (see [flight-model.md](flight-model.md)), `shape` (file with its looks).
+Optional: `span`, `about`, `servo` (`speed` deg/s, `gap` deg), `throws` (deg of each tail half: `middle` with the sticks let go, `up` and `down` the ends, `nose` and `roll` what a full stick adds), `launch` (`speed` `pitch` `throttle` `tail`), `hull` (first to touch the ground), `breaks` (m/s, for whatever part comes down faster), `stall`, `wing.spar` (stiffness), `motor.end` (throttle end point), `fit` (see [flight-model.md](flight-model.md)), `shape` (file with its looks).
 
 A smaller or larger bird with the same habits:
 

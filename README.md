@@ -21,20 +21,25 @@ npm run check    # format, lint, types, tests
 
 |                         |                                                                           |
 | ----------------------- | ------------------------------------------------------------------------- |
-| Radio with USB joystick | plug in, switch on, move a stick, then Menu > Controls > Calibrate        |
-| Game controller         | the same                                                                  |
+| Radio with USB joystick | plug in, switch on, move a stick, press the radio sign, follow the sticks |
+| Game controller         | plug in, move a stick                                                     |
 | Mouse, touch            | drag to steer; two sticks on a touch screen, modes 1 to 4                 |
 | Keys                    | W S throttle, arrows turn and nose, Space throw, R again, Z zoom, P pause |
+| Next flight             | by itself after 3 s, or throttle down and up                              |
 
 Every axis, switch and key can be set. A tail mixed in the radio is noticed and not mixed twice.
 
 ## Lessons
 
-Launch, level flight, turns, coming back, motor off, landing, trimming, a whole first flight. Each says what counts as a pass and, after a crash, what went wrong.
+Launch, level flight, turns, coming back, motor off, landing, trimming, a whole first flight, wind with gusts. `?` says what counts as a pass and, after a crash, what to do better.
 
 ## Add a bird or a field
 
 Both are files, added in the menu: [bird format](docs/bird-format.md), [field format](docs/field-format.md). A field can be your own 360 degree photo.
+
+## Another language
+
+Copy `src/text/en.ts`, translate it, add it in `src/text/index.ts`.
 
 ## How true it is
 

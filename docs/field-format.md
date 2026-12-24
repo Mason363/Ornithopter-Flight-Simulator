@@ -1,6 +1,6 @@
 # Field file
 
-`fields/NAME/field.json`, with its photo next to it. Menu, Field, Add photo does all of this in the app; Set up, Save as file gives the numbers.
+`fields/NAME/field.json`, with its photo next to it. In the app Field, + does all of this; the pen, then the arrow down gives the numbers.
 
 | Key                   |                                                                                             |
 | --------------------- | ------------------------------------------------------------------------------------------- |
