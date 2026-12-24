@@ -56,6 +56,9 @@ describe("settings", () => {
       bird: "ornithopter-1390",
       set: "draggy",
       wind: { speed: 2, from: 90, gusts: 0.3 },
+      inset: true,
+      show: { numbers: true, sticks: true },
+      lessons: { launch: { tries: 3, passes: 1 } },
       profiles: {
         "Radio (Vendor: 0000 Product: 0000)": {
           name: "Radio",
@@ -71,6 +74,9 @@ describe("settings", () => {
     expect(s.set).toBe("draggy");
     expect(s.wind).toEqual(old.wind);
     expect(s.profiles).toEqual(old.profiles);
+    expect(s.lessons).toEqual(old.lessons);
+    // the picture is bare now, whatever was on before
+    expect(s).toMatchObject({ version: 2, inset: false, numbers: false, again: 3 });
   });
   it("refuse another file in plain words", () => {
     expect(() => readSettings({ format: "something" })).toThrow(/not a settings file/);

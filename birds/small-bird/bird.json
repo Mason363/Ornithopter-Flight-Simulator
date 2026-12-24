@@ -163,7 +163,7 @@
   "sets": {
     "worst": {
       "end": 1,
-      "label": "Worst: weak air, heavy",
+      "label": "Worst",
       "stiff": 0.82,
       "load": 0.5,
       "mass": 1.03,
@@ -189,7 +189,7 @@
     },
     "best": {
       "end": 0.84,
-      "label": "Best: hardly any drag",
+      "label": "Best",
       "stiff": 1,
       "load": 0.9,
       "mass": 0.98,
@@ -202,7 +202,7 @@
     },
     "draggy": {
       "end": 0.86,
-      "label": "Draggy: strong air, much drag",
+      "label": "Draggy",
       "stiff": 0.82,
       "load": 1,
       "mass": 1.03,
@@ -215,7 +215,7 @@
     },
     "strong": {
       "end": 0.83,
-      "label": "Strong: strong air, light",
+      "label": "Strong",
       "stiff": 1,
       "load": 1.25,
       "mass": 0.98,

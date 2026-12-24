@@ -62,40 +62,63 @@ describe("switches", () => {
   });
 });
 
+interface Hands {
+  roll: number;
+  pitch: number;
+  throttle: number;
+  yaw: number;
+}
 /** Moves a pretend radio through the calibration. `send` turns stick positions into what the radio sends. */
-function calibrate(send: (s: { roll: number; pitch: number; throttle: number; yaw: number }) => number[]) {
-  const c = new Calibrator(guessProfile("Radio", false, 6, 2));
-  const at = { roll: 0, pitch: 0, throttle: -1, yaw: 0 };
-  const hold = (change: Partial<typeof at>, seconds = 0.6) => {
-    Object.assign(at, change);
-    for (let t = 0; t < seconds; t += 0.02) c.feed(raw(send(at)), 0.02);
-  };
-  hold({});
-  c.next();
-  for (let i = 0; i < 100; i++) {
-    const a = (i / 100) * 4 * Math.PI;
-    hold({ roll: 1.2 * Math.cos(a), pitch: 1.2 * Math.sin(a), throttle: Math.sin(a), yaw: Math.cos(a) }, 0.02);
+class Pretend {
+  readonly c = new Calibrator(guessProfile("Radio", false, 6, 2));
+  readonly at: Hands = { roll: 0, pitch: 0, throttle: -1, yaw: 0 };
+  readonly send: (s: Hands) => number[];
+  constructor(send: (s: Hands) => number[]) {
+    this.send = send;
   }
-  for (const k of ["roll", "pitch", "yaw", "throttle"] as const) at[k] = Math.max(-1, Math.min(1, at[k]));
-  hold({ roll: 0, pitch: 0, throttle: -1, yaw: 0 }, 0.1);
-  c.next();
-  hold({ throttle: 1 });
-  hold({ throttle: -1 });
-  hold({ roll: 1 });
-  hold({ roll: 0 });
-  hold({ pitch: 1 });
-  hold({ pitch: 0 });
-  hold({ yaw: 1 });
-  return { c, at };
+  hold(change: Partial<Hands>, seconds = 0.6): this {
+    Object.assign(this.at, change);
+    for (let t = 0; t < seconds; t += 0.02) this.c.feed(raw(this.send(this.at)), 0.02);
+    return this;
+  }
+  /** Both sticks along the edges, some times round. */
+  circle(
+    times = 3,
+    own: (x: number, y: number) => Partial<Hands> = (x, y) => ({ roll: x, pitch: y, yaw: x, throttle: y }),
+  ) {
+    const corners = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+    for (let k = 0; k < 4 * times; k++) {
+      const [a, b] = [corners[k % 4], corners[(k + 1) % 4]];
+      for (let i = 0; i < 10; i++) {
+        const q = i / 10;
+        this.hold(own(a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q), 0.02);
+      }
+    }
+    return this;
+  }
+  rest(throttle = -1): this {
+    return this.hold({ roll: 0, pitch: 0, yaw: 0, throttle }, 1.2);
+  }
+  /** Each stick once, back to the middle after it. */
+  moves(): this {
+    this.hold({ roll: 1 }).hold({ roll: 0 }).hold({ pitch: 1 }).hold({ pitch: 0 });
+    return this.hold({ yaw: 1 }).hold({ yaw: 0 });
+  }
 }
 const cut = (v: number) => Math.max(-1, Math.min(1, v));
+const plain = (s: Hands) => [cut(s.roll) * 0.9, -cut(s.pitch) * 0.9, s.throttle * 0.9, s.yaw * 0.9];
 
 describe("calibration", () => {
   it("finds the sticks of a radio that sends them one by one, one of them reversed", () => {
-    const { c } = calibrate((s) => [cut(s.roll) * 0.9, -cut(s.pitch) * 0.9, s.throttle * 0.9, s.yaw * 0.9]);
+    const { c } = new Pretend(plain).hold({}).circle().rest().moves();
     expect(c.step).toBe("done");
     const p = c.result();
-    expect(p.mixing).toBe("simulator");
+    expect(p).toMatchObject({ mixing: "simulator", throttle: "stays", calibrated: true });
     expect(p.sticks.roll).toMatchObject({ axis: 0, reverse: false });
     expect(p.sticks.pitch).toMatchObject({ axis: 1, reverse: true });
     expect(p.sticks.throttle).toMatchObject({ axis: 2 });
@@ -108,13 +131,13 @@ describe("calibration", () => {
     ["left half on the first channel", -1, 1],
     ["both servos reversed", 1, -1],
   ])("sees that the radio mixes the tail: %s", (_, side, way) => {
-    const send = (s: { roll: number; pitch: number; throttle: number; yaw: number }) => [
+    const send = (s: Hands) => [
       way * cut(0.5 * s.pitch + 0.5 * side * s.roll),
       way * cut(0.5 * s.pitch - 0.5 * side * s.roll),
       s.throttle,
       s.yaw,
     ];
-    const { c } = calibrate(send);
+    const { c } = new Pretend(send).hold({}).circle().rest().moves();
     expect(c.step).toBe("done");
     expect(c.radioMixes).toBe(true);
     const p = c.result();
@@ -126,12 +149,43 @@ describe("calibration", () => {
     const pull = readProfile(p, raw(send({ roll: 0, pitch: 1, throttle: 1, yaw: 0 })), 0, 0.02).input;
     expect("mixed" in pull && Math.min(pull.mixed.right, pull.mixed.left)).toBeGreaterThan(0.4);
   });
-  it("says what is wrong when nothing moves", () => {
+  it("waits for the second stick and for the throttle at its end", () => {
+    const p = new Pretend(plain).hold({}).circle(3, (x, y) => ({ roll: x, pitch: y }));
+    expect(p.c.step).toBe("ends");
+    p.circle(3, (x, y) => ({ yaw: x, throttle: y })).hold({ roll: 0, pitch: 0, yaw: 0, throttle: 0.4 }, 4);
+    expect(p.c.step).toBe("rest");
+    expect(p.rest().c.step).toBe("roll");
+  });
+  it("knows a throttle that is reversed, and one that springs back", () => {
+    const reversed = new Pretend((s) => [s.roll, s.pitch, -s.throttle, s.yaw]).hold({}).circle().rest().moves();
+    expect(reversed.c.result().sticks.throttle).toMatchObject({ axis: 2, reverse: true });
+    const pad = new Pretend((s) => [s.yaw, -s.throttle, s.roll, s.pitch]).hold({ throttle: 0 }).circle();
+    pad.hold({ roll: 0, pitch: 0, yaw: 0, throttle: 0 }, 3);
+    expect(pad.c.step).toBe("throttle");
+    pad.hold({ throttle: 1 }).hold({ throttle: 0 }).moves();
+    expect(pad.c.step).toBe("done");
+    expect(pad.c.result()).toMatchObject({ throttle: "springs", sticks: { throttle: { axis: 1, reverse: true } } });
+  });
+  it("is not misled by a throttle left exactly in the middle", () => {
+    const p = new Pretend(plain).hold({}).circle().hold({ roll: 0, pitch: 0, yaw: 0, throttle: 0 }, 3);
+    expect(p.c.step).toBe("throttle");
+    p.hold({ throttle: 1 }, 2.5).moves();
+    expect(p.c.step).toBe("done");
+    expect(p.c.result()).toMatchObject({ throttle: "stays", sticks: { throttle: { axis: 2, reverse: false } } });
+  });
+  it("does without a rudder, and is not stopped by a switch", () => {
+    const three = new Pretend((s) => [s.roll, s.pitch, s.throttle, 0]).hold({}).circle().rest();
+    three.hold({ roll: 1 }).hold({ roll: 0 }).hold({ pitch: 1 });
+    expect(three.c.step).toBe("done");
+    let on = -1;
+    const p = new Pretend((s) => [...plain(s), on]).hold({}).circle(1);
+    on = 1;
+    expect(p.circle(4).rest().moves().c.step).toBe("done");
+  });
+  it("notices that nothing moves", () => {
     const c = new Calibrator(guessProfile("Radio", false, 4, 2));
-    c.next();
-    for (let i = 0; i < 20; i++) c.feed(raw([0, 0, 0, 0]), 0.02);
-    c.next();
+    for (let i = 0; i < 500; i++) c.feed(raw([0, 0, 0, 0]), 0.02);
     expect(c.step).toBe("ends");
-    expect(c.problem).toMatch(/USB mode/);
+    expect(c.silent).toBeGreaterThan(8);
   });
 });

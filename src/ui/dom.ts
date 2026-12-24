@@ -1,4 +1,7 @@
 /** The few helpers the panels are made with. */
+import { text } from "../text/index.ts";
+import { icon, type Icon } from "./icons.ts";
+
 export type Child = Node | string | number | null | undefined | false;
 type Props = Record<string, unknown>;
 
@@ -19,23 +22,26 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : String(k));
   return e;
 }
-export const button = (text: string, onclick: () => void, title?: string): HTMLButtonElement =>
+const press = (onclick: () => void) => (e: Event) => {
+  onclick();
+  // so that the space bar throws the bird again, not the button
+  (e.currentTarget as HTMLElement).blur();
+};
+/** A round button: a sign, its name for those who point at it or have it read out. */
+export const round = (sign: Icon, name: string, onclick: () => void, look = ""): HTMLButtonElement =>
   h(
     "button",
-    {
-      type: "button",
-      title,
-      onclick: (e: Event) => {
-        onclick();
-        // so that the space bar throws the bird again, not the button
-        (e.currentTarget as HTMLElement).blur();
-      },
-    },
-    text,
+    { type: "button", class: `round ${look}`.trim(), title: name, "aria-label": name, onclick: press(onclick) },
+    icon(sign),
   );
+export const button = (text: string, onclick: () => void): HTMLButtonElement =>
+  h("button", { type: "button", onclick: press(onclick) }, text);
 
 export function row(label: string, ...kids: (Child | Child[])[]): HTMLElement {
-  return h("label", { class: "row" }, h("span", null, label), ...kids);
+  // a click on the words of a row of buttons must not press the first one
+  const first = kids.flat()[0];
+  const field = first instanceof Element && first.matches("select, input, .slider");
+  return h(field ? "label" : "div", { class: "row" }, h("span", null, label), ...kids);
 }
 export function choice<T extends string | number>(
   value: T,
@@ -45,6 +51,27 @@ export function choice<T extends string | number>(
   const s = h("select", { onchange: () => set(options[s.selectedIndex][0]) });
   for (const [v, text] of options) s.append(h("option", { value: String(v), selected: v === value }, text));
   return s;
+}
+/** Longer help, only when asked for. */
+export function hint(words: string): HTMLElement[] {
+  const p = h("p", { class: "hint", hidden: true }, words);
+  return [round("help", text.help, () => (p.hidden = !p.hidden), "small"), p];
+}
+/** A few signs, one of them chosen. */
+export function signs<T extends string>(
+  value: T,
+  options: readonly (readonly [T, Icon, string])[],
+  set: (v: T) => void,
+): HTMLElement {
+  return h(
+    "span",
+    { class: "signs", role: "group" },
+    options.map(([v, sign, name]) => {
+      const b = round(sign, name, () => set(v), "small");
+      b.setAttribute("aria-pressed", String(v === value));
+      return b;
+    }),
+  );
 }
 export function check(value: boolean, set: (v: boolean) => void): HTMLInputElement {
   const i = h("input", { type: "checkbox", checked: value, onchange: () => set(i.checked) });
@@ -72,12 +99,6 @@ export function slider(
   i.value = String(value);
   return h("span", { class: "slider" }, i, out);
 }
-/** Only what is there. */
-export const nodes = (...kids: Child[]): (Node | string)[] =>
-  kids.flatMap((k) =>
-    k === null || k === undefined || k === false || k === "" ? [] : [k instanceof Node ? k : String(k)],
-  );
-
 /** Lets the pilot pick a file and hands over its text or the file itself. */
 export function pick(accept: string, take: (file: File) => void): void {
   const i = h("input", { type: "file", accept, onchange: () => i.files?.[0] && take(i.files[0]) });

@@ -3,30 +3,17 @@ import * as THREE from "three";
 import type { Bird } from "../model/bird.ts";
 import type { Flight } from "../model/flight.ts";
 import { clamp, RAD } from "../model/math.ts";
-import type { Joint, Shape } from "./shape.ts";
+import { triangles, type Joint, type Shape } from "./shape.ts";
 
 const ACROSS = 7;
 const MM = 0.001;
 const X = new THREE.Vector3(1, 0, 0);
 
-function bytes(text: string): ArrayBuffer {
-  const raw = atob(text);
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out.buffer;
-}
-
-function rigid(g: { v: string; f: string; c: string }, pal: string[]): THREE.BufferGeometry {
-  const v = new Int16Array(bytes(g.v));
-  const f = new Uint16Array(bytes(g.f));
-  const c = new Uint8Array(bytes(g.c));
+function rigid(g: Shape["groups"][string], pal: string[]): THREE.BufferGeometry {
+  const { at, colour } = triangles(g);
   const colours = pal.map((p) => new THREE.Color(p));
-  const at = new Float32Array(f.length * 3);
-  const col = new Float32Array(f.length * 3);
-  f.forEach((q, i) => {
-    for (let k = 0; k < 3; k++) at[3 * i + k] = (v[3 * q + k] / 20) * MM;
-    colours[c[Math.floor(i / 3)]].toArray(col, 3 * i);
-  });
+  const col = new Float32Array(at.length);
+  for (let i = 0; i < at.length / 3; i++) colours[colour[Math.floor(i / 3)]].toArray(col, 3 * i);
   const out = new THREE.BufferGeometry();
   out.setAttribute("position", new THREE.BufferAttribute(at, 3));
   out.setAttribute("color", new THREE.BufferAttribute(col, 3));
@@ -35,7 +22,7 @@ function rigid(g: { v: string; f: string; c: string }, pal: string[]): THREE.Buf
 }
 
 /** Chord along the spar, straight through the strips. */
-function chordAt(bird: Bird, r: number): number {
+export function chordAt(bird: Bird, r: number): number {
   const s = bird.wing.strips;
   let i = 0;
   while (i < s.length - 2 && r > s[i + 1].r) i++;

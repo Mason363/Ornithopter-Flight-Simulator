@@ -3,8 +3,9 @@ import { birds, fields, picture, type BirdEntry, type FieldEntry } from "./data/
 import { Devices } from "./controls/devices.ts";
 import type { Action } from "./controls/profile.ts";
 import { conditions, type Conditions } from "./sim/conditions.ts";
-import { LESSONS, type Judge, type Lesson, type Progress } from "./sim/lessons.ts";
-import { Session } from "./sim/session.ts";
+import { LESSONS, type Goal, type Judge, type Lesson, type Progress } from "./sim/lessons.ts";
+import { report, type Report } from "./sim/report.ts";
+import { REST, Session, type Input } from "./sim/session.ts";
 import { load, save, ZOOMS, type Settings, type Store } from "./settings/settings.ts";
 import { Sound } from "./sound/sound.ts";
 import { inTrees } from "./view/field.ts";
@@ -21,9 +22,19 @@ const store = (): Store | null => {
 /** One click on the trim, degrees at the tail. */
 const TRIM = 0.5;
 const CALM = { speed: 0, from: 0, gusts: 0 };
-/** A lesson that starts in the air waits this long, s, and for this much throttle. */
-const READ = 1.5;
+/** A lesson that starts in the air waits for this much throttle, and then this long, s. */
 const READY = 0.6;
+const LOOK = 0.7;
+/** Below the first the throttle is at the bottom, above the second it was raised again. */
+const LOW = 0.05;
+const RAISED = 0.3;
+/** Full throttle for this long, s, throws the bird. */
+const FULL = 1.2;
+/** Throttle on the start page: slow beats. */
+const SHOW = 0.3;
+
+const motorOff = (i: Input): Input =>
+  "mixed" in i ? { mixed: { ...i.mixed, throttle: 0 } } : { command: { ...i.command, throttle: 0 } };
 
 export class App {
   settings: Settings;
@@ -35,15 +46,23 @@ export class App {
   lesson: Lesson | null = null;
   judge: Judge | null = null;
   progress: Progress | null = null;
+  /** how the last flight went, for the help */
+  last: Report | null = null;
+  page: "start" | "field" = "start";
   paused = false;
   swap = false;
-  /** told whenever something changed that the panels show */
-  onChange: () => void = () => undefined;
+  /** a panel is open: switches throw nothing */
+  busy = false;
+  /** the throttle was at the bottom since the last flight: until then the motor stays off */
+  armed = false;
+  /** seconds since the flight, or the lesson, was over */
+  idle = 0;
   onMenu: () => void = () => undefined;
   private trim = { roll: 0, pitch: 0 };
   private seen = 0;
   private full = 0;
   private counted = false;
+  private low = false;
   private seed = Math.floor(Math.random() * 1e9);
 
   constructor(canvas: HTMLCanvasElement) {
@@ -70,17 +89,12 @@ export class App {
   }
   keep(): void {
     save(store(), this.settings);
-    this.onChange();
   }
 
   async showField(): Promise<void> {
     const { field, photo } = this.field;
     this.view.setQuality(this.settings.quality);
-    try {
-      this.view.setField(field, photo ? await picture(photo) : null);
-    } finally {
-      this.onChange();
-    }
+    this.view.setField(field, photo ? await picture(photo) : null);
   }
   showBird(): void {
     const { bird, shape } = this.bird;
@@ -97,9 +111,37 @@ export class App {
     this.trim = { roll: 0, pitch: 0 };
     this.restart();
   }
-  next(): void {
-    const i = this.lesson ? LESSONS.indexOf(this.lesson) : -1;
-    this.choose(LESSONS[(i + 1) % LESSONS.length]);
+  /** From the start page to the field. */
+  go(lesson: Lesson | null = null): void {
+    this.page = "field";
+    this.choose(lesson);
+  }
+  leave(): void {
+    this.page = "start";
+    this.choose(null);
+  }
+
+  /** Nothing more to come: the bird is down or the lesson decided. */
+  get over(): boolean {
+    return this.page === "field" && (this.session.phase === "down" || !!this.progress?.done);
+  }
+  /** Passed: the next lesson, after the last one free flight. Otherwise the same again. */
+  goOn(): void {
+    if (this.lesson && this.progress?.done === "pass") this.choose(LESSONS[LESSONS.indexOf(this.lesson) + 1] ?? null);
+    else this.restart();
+  }
+  /** Not begun yet: in the hand, or waiting in the air. */
+  get waits(): boolean {
+    return this.page === "field" && (this.session.phase === "hand" || this.wait > 0);
+  }
+  /** What the pilot has to do now. */
+  get goal(): Goal | null {
+    if (this.page === "start" || this.over) return null;
+    if (!this.waits) return this.progress?.goal ?? null;
+    if (!this.armed) return { sign: "throttleDown" };
+    const { throttle } = this.session.command;
+    if (this.wait > 0) return throttle < READY ? { sign: "throttleUp" } : null;
+    return { sign: throttle < 0.9 ? "throttleUp" : "launch" };
   }
 
   restart(): void {
@@ -120,34 +162,35 @@ export class App {
     this.paused = false;
     this.seen = 0;
     this.full = 0;
-    this.counted = false;
-    this.wait = l?.start ? READ : 0;
-    if (!l?.start) this.devices.cut();
+    this.idle = 0;
+    this.counted = this.reported = false;
+    this.wait = l?.start ? LOOK : 0;
+    this.armed = this.low;
+    this.low = false;
+    this.devices.cut();
     this.view.jump();
-    this.onChange();
   }
 
   act(a: Action): void {
     this.sound.wake();
     const step = (k: "roll" | "pitch", d: number) => {
       this.trim[k] = Math.max(-10, Math.min(10, this.trim[k] + d));
-      this.onChange();
     };
     switch (a) {
       case "launch":
-        if (this.session.phase === "down") this.restart();
-        else this.session.launch();
+        if (this.busy) return;
+        if (this.page === "start") this.go();
+        else if (this.over) this.goOn();
+        else if (this.armed) this.session.launch();
         break;
       case "restart":
-        return this.restart();
+        if (this.page === "field" && !this.busy) this.restart();
+        return;
       case "pause":
-        this.paused = !this.paused;
+        if (this.page === "field") this.paused = !this.paused;
         break;
-      case "zoom": {
-        const i = ZOOMS.findIndex(([z]) => z === this.settings.zoom);
-        this.set({ zoom: ZOOMS[(i + 1) % ZOOMS.length][0] });
-        break;
-      }
+      case "zoom":
+        return this.set({ zoom: ZOOMS[(ZOOMS.indexOf(this.settings.zoom) + 1) % ZOOMS.length] });
       case "swap":
         this.swap = !this.swap;
         break;
@@ -165,7 +208,6 @@ export class App {
       case "menu":
         return this.onMenu();
     }
-    this.onChange();
   }
 
   get trimmed(): { roll: number; pitch: number } {
@@ -175,21 +217,12 @@ export class App {
   /** One picture: read the sticks, fly the time that passed, draw. */
   frame(dt: number): void {
     const s = this.session;
+    const start = this.page === "start";
     const input = this.devices.read(dt);
-    s.input(input);
+    s.input(start ? { command: { ...REST, throttle: SHOW } } : input);
     Object.assign(s.trim, this.trim);
-    if (this.wait > 0) {
-      this.wait -= dt;
-      if (s.command.throttle < READY) this.wait = Math.max(this.wait, 0.01);
-    } else if (!this.paused) {
-      if (s.phase === "hand") {
-        const hand = this.devices.source === "controller" || this.devices.source === "touch";
-        this.full = s.command.throttle > 0.95 ? this.full + dt : 0;
-        if (this.settings.autoThrow && hand && this.full > 1.2) s.launch();
-      }
-      s.advance(dt);
-      this.look();
-    }
+    if (start) s.advance(dt);
+    else if (!this.paused) this.fly(input, dt);
     const c = this.settings;
     const wide = window.innerWidth;
     const width = c.screen.width
@@ -201,13 +234,41 @@ export class App {
       swap: this.swap,
       screen: { width, distance: c.screen.distance / 100 },
     };
-    this.box = this.view.draw(s.flight, look, dt);
-    this.sound.update(s.flight, c.volume, this.paused || this.wait > 0 || s.phase === "down");
+    // the bird above the sign, the grass below
+    const at = start ? { bearing: 18, up: -6, across: 80 } : null;
+    this.box = this.view.draw(this.session.flight, { ...look, at, inset: look.inset && !start }, dt);
+    const quiet = start || this.paused || this.wait > 0 || s.phase === "down";
+    this.sound.update(s.flight, c.volume, quiet);
+  }
+  /** The time that passed, in the hand, in the air or after it. */
+  private fly(input: Input, dt: number): void {
+    const s = this.session;
+    const { throttle } = s.command;
+    if (throttle < LOW) this.armed = this.low = true;
+    if (this.over) {
+      this.idle += dt;
+      const { again } = this.settings;
+      if ((this.low && throttle > RAISED) || (again && this.idle > again)) return this.goOn();
+    }
+    // a throttle left up must not start the motor in the hand, as on a real bird
+    if (this.waits && !this.armed) s.input(motorOff(input));
+    if (this.wait > 0) {
+      if (this.armed && throttle >= READY) this.wait -= dt;
+      return;
+    }
+    if (s.phase === "hand") {
+      const { source } = this.devices;
+      this.full = s.command.throttle > 0.95 ? this.full + dt : 0;
+      if (this.settings.autoThrow && this.full > FULL && (source === "controller" || source === "touch")) s.launch();
+    }
+    s.advance(dt);
+    this.look();
   }
   box: ReturnType<View["draw"]> = null;
   /** seconds until a flight that starts in the air begins */
   wait = 0;
 
+  private reported = false;
   /** Lets the judge see what is new. */
   private look(): void {
     const s = this.session;
@@ -223,9 +284,10 @@ export class App {
       if (this.progress.done === "pass") l.passes++;
       this.keep();
     }
-    if (over && !this.counted) {
-      this.counted = true;
-      this.onChange();
+    if (!over) this.low = false;
+    if (over && !this.reported) {
+      this.reported = true;
+      this.last = report(s);
     }
   }
 }

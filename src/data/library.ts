@@ -1,5 +1,6 @@
 /** Birds and fields: those that come with the simulator, and those the pilot adds, which stay in this browser. */
 import { readBird, type Bird } from "../model/bird.ts";
+import { text } from "../text/index.ts";
 import { readField, type Field } from "../view/field.ts";
 import { readShape, type Shape } from "../view/shape.ts";
 
@@ -81,8 +82,7 @@ export async function loadOwn(): Promise<void> {
 
 export async function addBird(data: unknown, shape: Shape | null = null): Promise<Bird> {
   const bird = readBird(data);
-  if (birds.get(bird.id)?.own === false)
-    throw new Error(`A bird with the id "${bird.id}" comes with the simulator. Change "id".`);
+  if (birds.get(bird.id)?.own === false) throw new Error(text.taken(bird.id));
   shape ??= birds.get(bird.id)?.shape ?? null;
   birds.set(bird.id, { bird, shape, own: true });
   await work("birds", "readwrite", (s) => s.put({ id: bird.id, bird, shape })).catch(() => undefined);
@@ -107,7 +107,7 @@ export async function picture(photo: string | Blob): Promise<HTMLImageElement> {
     await i.decode();
     return i;
   } catch {
-    throw new Error("The field's photo could not be opened. Use a jpg or png that shows all 360 x 180 degrees.");
+    throw new Error(text.noPhoto);
   } finally {
     if (typeof photo !== "string") setTimeout(() => URL.revokeObjectURL(url), 5000);
   }

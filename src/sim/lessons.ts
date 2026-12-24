@@ -1,21 +1,50 @@
-/** Lessons from the first throw to the first-flight plan. Each has a clear pass that code can judge. */
+/** Lessons from the first throw to the first-flight plan. Each has a clear pass that code can judge. Words: src/text. */
 import type { AirStart, Sample, Session } from "./session.ts";
 import type { Faults } from "./conditions.ts";
 import type { WindSetup } from "../model/wind.ts";
 import { clamp } from "../model/math.ts";
 import { headingTo, steer, turnTo, type Wish } from "./pilots.ts";
 
+/** What to do now, as a picture. */
+export type Sign =
+  | "launch"
+  | "up"
+  | "down"
+  | "level"
+  | "turnRight"
+  | "turnLeft"
+  | "away"
+  | "home"
+  | "motorOff"
+  | "throttleUp"
+  | "throttleDown"
+  | "land"
+  | "flare"
+  | "trim"
+  | "trimLeft"
+  | "trimRight"
+  | "handsOff"
+  | "wind"
+  | "star";
+export interface Goal {
+  sign: Sign;
+  value?: number;
+  unit?: "m" | "s" | "deg";
+}
+/** Why a lesson was not passed. */
+export type Miss =
+  "crash" | "early" | "bank" | "slow" | "course" | "low" | "far" | "time" | "place" | "parts" | "behind" | "turn";
+
 export interface Progress {
   done: "pass" | "fail" | null;
-  /** what to do now, or why it is over */
-  say: string;
+  goal?: Goal;
+  miss?: Miss;
 }
+export type LessonId =
+  "launch" | "level" | "turn-right" | "turn-left" | "back" | "glide" | "land" | "trim" | "first" | "wind";
 export interface Lesson {
-  id: string;
-  title: string;
-  /** what counts as a pass */
-  goal: string;
-  how: string;
+  id: LessonId;
+  sign: Sign;
   /** distance, height and speed shown? Not in lessons that test the eye */
   aids: boolean;
   start?: AirStart;
@@ -31,15 +60,14 @@ export interface Judge {
   show(s: Session): Wish;
 }
 
-const go = (say: string): Progress => ({ done: null, say });
-const pass = (say: string): Progress => ({ done: "pass", say });
-const fail = (say: string): Progress => ({ done: "fail", say });
+const go = (sign: Sign, value?: number, unit?: Goal["unit"]): Progress => ({ done: null, goal: { sign, value, unit } });
+const PASS: Progress = { done: "pass" };
+const fail = (miss: Miss): Progress => ({ done: "fail", miss });
 /** Throttle a scripted pilot starts from; the height hold does the rest. */
 const LEVEL = 0.78;
 const flat = (n: Sample) => Math.hypot(n.p[0], n.p[1]);
 const ended = (s: Session): Progress | null =>
-  s.ending === null ? null : fail(s.ending === "landed" ? "Down already. Again." : "Again.");
-const secs = (n: number) => `${Math.ceil(n)} s`;
+  s.ending === null ? null : fail(s.ending === "landed" ? "early" : "crash");
 
 /** Counts seconds during which something holds; starts again when it does not. */
 class Hold {
@@ -76,27 +104,23 @@ function down(s: Session, heading: number): Wish {
 export const LESSONS: Lesson[] = [
   {
     id: "launch",
-    title: "Launch and climb out",
-    goal: "Reach 10 m with the wings within 45 degrees.",
-    how: "Full throttle, wait for the beat, throw. Leave the nose alone; small turns only.",
+    sign: "launch",
     aids: true,
     judge: () => ({
       look(s, n) {
         const e = ended(s);
         if (e) return e;
-        if (Math.abs(n.bank) > 45) return fail("Banked over 45 degrees on the way up. Smaller corrections.");
-        if (n.p[2] > 10) return pass(`10 m after ${secs(n.t)}.`);
-        if (n.t > 25) return fail("Too slow. Full throttle, nose about 20 degrees up.");
-        return go(`${n.p[2].toFixed(0)} of 10 m`);
+        if (Math.abs(n.bank) > 45) return fail("bank");
+        if (n.p[2] > 10) return PASS;
+        if (n.t > 25) return fail("slow");
+        return go("up", 10, "m");
       },
       show: (s) => ({ ...steer(s, 0, 20, 1), throttle: 1, pitch: 20 }),
     }),
   },
   {
     id: "level",
-    title: "Level flight",
-    goal: "10 s straight, height within 3 m, heading within 25 degrees.",
-    how: "Throttle holds the height. Stick right or left only to bring the wings level.",
+    sign: "level",
     aids: true,
     start: { ahead: 40, right: -45, height: 15, heading: 90 },
     judge: () => {
@@ -107,13 +131,14 @@ export const LESSONS: Lesson[] = [
           if (e) return e;
           const ok = Math.abs(n.p[2] - 15) < 3 && Math.abs(turnTo(n.heading, 90)) < 25;
           const t = hold.time(ok, n.t);
-          if (t >= 10) return pass("10 s level.");
-          if (n.t > 25) return fail("Height or heading ran away. Look, move a little, wait.");
-          if (!ok)
-            return go(
-              n.p[2] < 12 ? "Too low: more throttle" : n.p[2] > 18 ? "Too high: less throttle" : "Fly to the right",
-            );
-          return go(`${secs(10 - t)} left`);
+          if (t >= 10) return PASS;
+          if (n.t > 25) return fail("course");
+          if (!ok) {
+            if (n.p[2] < 12) return go("up", 15, "m");
+            if (n.p[2] > 18) return go("down", 15, "m");
+            return go(turnTo(n.heading, 90) > 0 ? "turnRight" : "turnLeft");
+          }
+          return go("level", 10 - t, "s");
         },
         show: (s) => steer(s, 90, 15, LEVEL),
       };
@@ -123,9 +148,7 @@ export const LESSONS: Lesson[] = [
   turn("left", -1),
   {
     id: "back",
-    title: "Coming back toward yourself",
-    goal: "From 70 m away, turn round and pass within 25 m of yourself, never below 6 m.",
-    how: "When it comes toward you, push the stick to the side of the low wing.",
+    sign: "home",
     aids: false,
     start: { ahead: 45, right: 10, height: 20, heading: 0 },
     judge: () => {
@@ -135,11 +158,11 @@ export const LESSONS: Lesson[] = [
           const e = ended(s);
           if (e) return e;
           away = Math.max(away, flat(n));
-          if (n.p[2] < 6) return fail("Below 6 m. Add throttle before the turn.");
-          if (flat(n) > 130) return fail("Gone too far. Start the turn at once.");
-          if (away > 55 && flat(n) < 25) return pass("Back home.");
-          if (n.t > 45) return fail("Took too long.");
-          return go(away < 55 ? "Fly out to 55 m" : "Turn round and come back");
+          if (n.p[2] < 6) return fail("low");
+          if (flat(n) > 130) return fail("far");
+          if (away > 55 && flat(n) < 25) return PASS;
+          if (n.t > 45) return fail("time");
+          return away < 55 ? go("away", 55, "m") : go("home", 25, "m");
         },
         show: (s) => {
           const f = s.flight;
@@ -151,9 +174,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: "glide",
-    title: "Motor off at height",
-    goal: "From 30 m: motor off for 3 s with the wings within 30 degrees, motor on, back to a climb above 6 m.",
-    how: "Throttle to the bottom. The nose drops by itself: let it, then pull a little. Throttle up again.",
+    sign: "motorOff",
     aids: true,
     start: { ahead: 45, right: -50, height: 30, heading: 90 },
     judge: () => {
@@ -163,17 +184,17 @@ export const LESSONS: Lesson[] = [
         look(s, n) {
           const e = ended(s);
           if (e) return e;
-          if (n.p[2] < 6) return fail("Below 6 m. Throttle up earlier.");
-          if (n.t > 45) return fail("Took too long.");
+          if (n.p[2] < 6) return fail("low");
+          if (n.t > 45) return fail("time");
           if (!done) {
             const off = n.command.throttle < 0.05;
             const t = hold.time(off && Math.abs(n.bank) < 30, n.t);
             if (t >= 3) done = true;
-            if (off && Math.abs(n.bank) >= 30) return go("Wings level first");
-            return go(off ? `${secs(3 - t)} more` : "Throttle to the bottom");
+            if (off && Math.abs(n.bank) >= 30) return go("level");
+            return go(off ? "motorOff" : "throttleDown", 3 - t, "s");
           }
-          if (n.climb > 0.3 && n.command.throttle > 0.3) return pass("Out of the glide and climbing.");
-          return go("Throttle up, pull a little");
+          if (n.climb > 0.3 && n.command.throttle > 0.3) return PASS;
+          return go("throttleUp");
         },
         show: (s) => {
           const t = s.flight.t;
@@ -186,30 +207,26 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: "land",
-    title: "Slow down and land in the grass",
-    goal: "Land within 45 m of yourself, nothing broken, wings within 45 degrees.",
-    how: "Come down on part throttle. At 2 m throttle off and pull slowly to the end.",
+    sign: "land",
     aids: true,
     start: { ahead: 25, right: -60, height: 12, heading: 90 },
     judge: () => ({
       look(s, n) {
         if (s.ending === "landed") {
           const d = s.distance;
-          return d <= 45 ? pass(`Down ${d.toFixed(0)} m away.`) : fail(`Landed ${d.toFixed(0)} m away. Nearer.`);
+          return d <= 45 ? PASS : fail("place");
         }
         const e = ended(s);
         if (e) return e;
-        if (n.t > 60) return fail("Took too long.");
-        return go(n.p[2] > 3 ? "Less throttle, come down" : "Throttle off, pull");
+        if (n.t > 60) return fail("time");
+        return n.p[2] > 3 ? go("land", 45, "m") : go("flare");
       },
       show: (s) => down(s, 90),
     }),
   },
   {
     id: "trim",
-    title: "Trim out a fault",
-    goal: "Tail a little off. Trim until it flies 4 s with the sticks let go: bank under 20 degrees, climb or sink under 1.5 m/s.",
-    how: "Hold it level with the stick, press the trim key for the same side, let go, look.",
+    sign: "trim",
     aids: true,
     start: { ahead: 45, right: -50, height: 25, heading: 90 },
     faults: { balance: 0, uneven: 0, trim: [4, 0] },
@@ -217,6 +234,8 @@ export const LESSONS: Lesson[] = [
       const hold = new Hold();
       // a radio's own trims move the stick's middle, so "let go" means that the sticks rest, wherever
       let rest = { roll: 0, pitch: 0 };
+      // the side the stick is held to, over about a second
+      let held = 0;
       // the scripted pilot: next click, and until when he lets go
       let next = 3;
       let free = -1;
@@ -224,17 +243,18 @@ export const LESSONS: Lesson[] = [
         look(s, n) {
           const e = ended(s);
           if (e) return e;
-          if (n.p[2] < 5) return fail("Below 5 m. More throttle while you trim.");
-          if (n.t > 120) return fail("Took too long.");
+          if (n.p[2] < 5) return fail("low");
+          if (n.t > 120) return fail("time");
           const { roll, pitch, yaw } = n.command;
           const still = Math.abs(roll + yaw - rest.roll) < 0.03 && Math.abs(pitch - rest.pitch) < 0.03;
           if (!still) rest = { roll: roll + yaw, pitch };
           const t = hold.time(still && Math.abs(n.bank) < 20 && Math.abs(n.climb) < 1.5, n.t);
-          if (t >= 4) return pass("Flies by itself.");
-          if (t > 0.5) return go(`Hands off: ${secs(4 - t)}`);
-          if (still && Math.abs(n.bank) > 8)
-            return go(`It tips ${n.bank > 0 ? "right: trim left" : "left: trim right"}`);
-          return go("Hold it level, trim, let go");
+          if (t >= 4) return PASS;
+          if (t > 0.5) return go("handsOff", 4 - t, "s");
+          if (still && Math.abs(n.bank) > 8) return go(n.bank > 0 ? "trimLeft" : "trimRight");
+          held += 0.05 * (roll + yaw - held);
+          if (Math.abs(held) > 0.08) return go(held < 0 ? "trimLeft" : "trimRight");
+          return go("handsOff");
         },
         show(s) {
           const f = s.flight;
@@ -257,9 +277,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: "first",
-    title: "The first flight",
-    goal: "Launch, climb to 15 m, a turn to each side, 2 s of glide above 12 m, land within 60 m, nothing broken.",
-    how: "All of it in one flight, as the real one: no wind, full pack, half throttle never below 10 m.",
+    sign: "star",
     aids: false,
     judge: () => {
       const did = { climb: false, right: false, left: false, glide: false };
@@ -273,30 +291,29 @@ export const LESSONS: Lesson[] = [
         look(s, n) {
           if (s.ending === "landed") {
             const all = Object.values(did).every(Boolean);
-            if (!all) return fail("Down before all of it was done.");
-            return s.distance <= 60
-              ? pass("That is the first flight. Do it three times.")
-              : fail("Landed too far away.");
+            if (!all) return fail("parts");
+            return s.distance <= 60 ? PASS : fail("place");
           }
           const e = ended(s);
           if (e) return e;
-          if (n.t > 150) return fail("Too long: the pack would be low.");
+          if (n.t > 150) return fail("time");
           if (n.p[2] > 15) did.climb = true;
           if (old !== null) turned += turnTo(old, n.heading);
           old = n.heading;
           if (!did.climb) {
             most = least = turned;
-            return go("Climb to 15 m");
+            return go("up", 15, "m");
           }
           most = Math.max(most, turned);
           least = Math.min(least, turned);
           if (turned - least > 150) did.right = true;
           if (most - turned > 150) did.left = true;
-          if (!did.right || !did.left)
-            return go(did.right ? "Turn left" : did.left ? "Turn right" : "Turn right, then left");
+          if (!did.right || !did.left) return go(did.right ? "turnLeft" : "turnRight");
           const off = n.command.throttle < 0.05 && n.p[2] > 12;
           if (hold.time(off, n.t) >= 2) did.glide = true;
-          return go(did.glide ? "Land" : "Above 12 m: throttle off for 2 s");
+          return did.glide
+            ? go("land", 60, "m")
+            : go(n.p[2] > 12 ? "motorOff" : "up", n.p[2] > 12 ? 2 : 12, n.p[2] > 12 ? "s" : "m");
         },
         show(s) {
           if (!did.right || !did.left) return pattern(s, 20);
@@ -313,9 +330,7 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: "wind",
-    title: "Wind: 3 m/s with gusts",
-    goal: "40 s above 6 m, never behind you, never over 80 m away.",
-    how: "Wind alone only carries it away. The gusts are what tips it. Go from side to side with the nose into the wind, never turn away from it, stay high.",
+    sign: "wind",
     aids: false,
     start: { ahead: 35, right: -20, height: 20, heading: 50 },
     wind: { speed: 3, from: 0, gusts: 0.3 },
@@ -325,11 +340,11 @@ export const LESSONS: Lesson[] = [
         look(s, n) {
           const e = ended(s);
           if (e) return e;
-          if (n.p[2] < 6) return fail("Below 6 m. A gust can take that much: stay higher.");
-          if (n.p[0] > 0) return fail("Blown behind you. Nose into the wind sooner.");
-          if (flat(n) > 80) return fail("Over 80 m away. Less nose into the wind, let it come back.");
-          if (n.t >= 40) return pass("Held. The gusts, not you, decided most of that: first flights in calm air.");
-          return go(`${secs(40 - n.t)} more, nose into the wind`);
+          if (n.p[2] < 6) return fail("low");
+          if (n.p[0] > 0) return fail("behind");
+          if (flat(n) > 80) return fail("far");
+          if (n.t >= 40) return PASS;
+          return go("wind", 40 - n.t, "s");
         },
         show(s) {
           const [x, y] = s.flight.p;
@@ -346,9 +361,7 @@ export const LESSONS: Lesson[] = [
 function turn(side: "right" | "left", sign: 1 | -1): Lesson {
   return {
     id: `turn-${side}`,
-    title: `Gentle turn ${side}`,
-    goal: `Half a turn to the ${side}, bank under 45 degrees, no more than 6 m lost.`,
-    how: "A little stick, let go, wait. Take the bank out before the end. A little more throttle in the turn.",
+    sign: sign > 0 ? "turnRight" : "turnLeft",
     aids: true,
     start: { ahead: 45, right: -45 * sign, height: 20, heading: sign > 0 ? 90 : -90 },
     judge: () => {
@@ -360,12 +373,14 @@ function turn(side: "right" | "left", sign: 1 | -1): Lesson {
           if (e) return e;
           if (old !== null) turned += turnTo(old, n.heading) * sign;
           old = n.heading;
-          if (Math.abs(n.bank) > 45) return fail("Banked over 45 degrees. Less stick, sooner back.");
-          if (n.p[2] < 14) return fail("Lost 6 m. More throttle, less bank.");
-          if (turned > 175 && Math.abs(n.bank) < 20) return pass("Half a turn, wings level.");
-          if (turned > 270) return fail("Turned too far. Take the bank out earlier.");
-          if (n.t > 40) return fail("Took too long.");
-          return go(turned > 130 ? "Now level the wings" : `${Math.max(0, turned).toFixed(0)} of 180 degrees`);
+          if (Math.abs(n.bank) > 45) return fail("bank");
+          if (n.p[2] < 14) return fail("low");
+          if (turned > 175 && Math.abs(n.bank) < 20) return PASS;
+          if (turned > 270) return fail("turn");
+          if (n.t > 40) return fail("time");
+          return turned > 130
+            ? go("level")
+            : go(sign > 0 ? "turnRight" : "turnLeft", 10 * Math.ceil(18 - Math.max(0, turned) / 10), "deg");
         },
         show: (s) => {
           const f = s.flight;

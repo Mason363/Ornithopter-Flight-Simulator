@@ -10,12 +10,6 @@ export interface Raw {
 
 export type Stick = "roll" | "pitch" | "yaw" | "throttle";
 export const STICKS: Stick[] = ["roll", "pitch", "yaw", "throttle"];
-export const STICK_NAME: Record<Stick, string> = {
-  roll: "Turn (aileron)",
-  pitch: "Nose (elevator)",
-  yaw: "Rudder",
-  throttle: "Throttle",
-};
 
 export interface AxisMap {
   axis: number;
@@ -46,18 +40,18 @@ export const axisMap = (axis: number, reverse = false, more: Partial<AxisMap> = 
 
 export type Action =
   "launch" | "restart" | "pause" | "zoom" | "swap" | "cut" | "trimLeft" | "trimRight" | "trimUp" | "trimDown" | "menu";
-export const ACTIONS: [Action, string][] = [
-  ["launch", "Throw"],
-  ["restart", "Start again"],
-  ["pause", "Pause"],
-  ["zoom", "Next zoom"],
-  ["swap", "Swap small and large view"],
-  ["cut", "Throttle to zero"],
-  ["trimLeft", "Trim left"],
-  ["trimRight", "Trim right"],
-  ["trimUp", "Trim nose up"],
-  ["trimDown", "Trim nose down"],
-  ["menu", "Menu"],
+export const ACTIONS: Action[] = [
+  "launch",
+  "restart",
+  "pause",
+  "zoom",
+  "swap",
+  "cut",
+  "trimLeft",
+  "trimRight",
+  "trimUp",
+  "trimDown",
+  "menu",
 ];
 
 /** A button, or a switch that the controller sends as an axis. */

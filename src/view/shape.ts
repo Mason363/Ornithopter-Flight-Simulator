@@ -32,6 +32,23 @@ export interface Shape {
   skin?: string;
 }
 
+function bytes(text: string): ArrayBuffer {
+  const raw = atob(text);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out.buffer;
+}
+/** Corners in m, three to a triangle, and a colour for each triangle. */
+export function triangles(g: Shape["groups"][string]): { at: Float32Array; colour: Uint8Array } {
+  const v = new Int16Array(bytes(g.v));
+  const f = new Uint16Array(bytes(g.f));
+  const at = new Float32Array(f.length * 3);
+  f.forEach((q, i) => {
+    for (let k = 0; k < 3; k++) at[3 * i + k] = v[3 * q + k] / 20000;
+  });
+  return { at, colour: new Uint8Array(bytes(g.c)) };
+}
+
 export function readShape(data: unknown): Shape {
   const s = data as Partial<Shape> | null;
   if (typeof s !== "object" || s === null || s.format !== SHAPE_FORMAT)

@@ -69,9 +69,12 @@ export interface Start {
   tail?: [number, number];
 }
 
+/** What can touch the ground. */
+export type Part = "nose" | "belly" | "right tail" | "left tail" | "fin" | "right wing" | "left wing";
+
 export interface Touch {
   t: number;
-  part: string;
+  part: Part;
   /** straight down, along the ground, and the touching point's own speed into the ground, m/s */
   sink: number;
   speed: number;
@@ -147,6 +150,8 @@ export class Flight {
   readonly tailPush = [0, 0, 0];
   /** first touch since the start */
   touch: Touch | null = null;
+  /** fastest each part came down on the ground, m/s */
+  readonly hits = new Map<Part, number>();
   /** how long something has been touching, s */
   onGround = 0;
   /** felt by the body, body axes, m/s2 */
@@ -281,6 +286,7 @@ export class Flight {
     for (const a of [this.twist, this.twistSpeed, this.bend, this.bendSpeed, ...this.wash, this.tailPush]) a.fill(0);
     this.t = this.amps = this.steps = this.usedMah = this.onGround = 0;
     this.touch = null;
+    this.hits.clear();
     return this;
   }
 
@@ -783,7 +789,7 @@ export class Flight {
   }
 
   /** What can touch the ground, from the body's middle. */
-  hull(angle: number): [string, number, number, number][] {
+  hull(angle: number): [Part, number, number, number][] {
     const h = this.bird.hull;
     const w = this.bird.wing;
     const [bx, bz] = this.body.middle;
@@ -792,8 +798,8 @@ export class Flight {
     return [
       ["nose", h.nose[0] - bx, 0, h.nose[1] - bz],
       ["belly", h.belly[0] - bx, 0, h.belly[1] - bz],
-      ["tail", h.tail[0] - bx, h.tail[1], h.tail[2] - bz],
-      ["tail", h.tail[0] - bx, -h.tail[1], h.tail[2] - bz],
+      ["right tail", h.tail[0] - bx, h.tail[1], h.tail[2] - bz],
+      ["left tail", h.tail[0] - bx, -h.tail[1], h.tail[2] - bz],
       ["fin", h.fin[0] - bx, 0, h.fin[1] - bz],
       ["right wing", 0.05 - bx, y, z - bz],
       ["left wing", 0.05 - bx, -y, z - bz],
@@ -814,6 +820,7 @@ export class Flight {
       const u: Vec = [V[0] + w[1] * z - w[2] * y, V[1] + w[2] * x - w[0] * z, V[2] + w[0] * y - w[1] * x];
       const up = R[6] * u[0] + R[7] * u[1] + R[8] * u[2];
       const wing = part.endsWith("wing");
+      this.hits.set(part, Math.max(-up, this.hits.get(part) ?? 0));
       if (!this.touch) {
         const [pitch, bank] = this.angles();
         const speed = Math.hypot(this.v[0], this.v[1]);

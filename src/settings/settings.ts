@@ -3,15 +3,10 @@ import { ACTIONS, type Action, type Mode, type Profile } from "../controls/profi
 import { KEY_STICKS, type KeyStick } from "../controls/keyboard.ts";
 
 export const SETTINGS_FORMAT = "ornithopter-settings";
-export const SETTINGS_VERSION = 1;
+export const SETTINGS_VERSION = 2;
 
 export type Zoom = "eye" | "close" | "true" | "wide";
-export const ZOOMS: [Zoom, string][] = [
-  ["eye", "As the eye sees"],
-  ["close", "Close"],
-  ["true", "True size"],
-  ["wide", "No zoom"],
-];
+export const ZOOMS: Zoom[] = ["eye", "close", "true", "wide"];
 export type Quality = "low" | "medium" | "high";
 export type Device = "auto" | "keyboard" | "mouse" | "touch" | "controller";
 
@@ -29,7 +24,10 @@ export interface Settings {
   inset: boolean;
   /** screen width and distance from the eyes, cm; width 0: guessed */
   screen: { width: number; distance: number };
-  show: { numbers: boolean; sticks: boolean };
+  /** distance, speed, charge and trim besides the height */
+  numbers: boolean;
+  /** seconds from the end of a flight to the next; 0: waits for a key */
+  again: number;
   /** full throttle for a second throws the bird: for radios without a spare switch */
   autoThrow: boolean;
   units: "metric" | "imperial";
@@ -53,9 +51,10 @@ export const defaults = (): Settings => ({
   wind: { speed: 0, from: 0, gusts: 0.2 },
   pack: 1,
   zoom: "eye",
-  inset: true,
+  inset: false,
   screen: { width: 0, distance: 60 },
-  show: { numbers: true, sticks: true },
+  numbers: false,
+  again: 3,
   autoThrow: true,
   units: "metric",
   quality: "high",
@@ -89,7 +88,7 @@ export const defaults = (): Settings => ({
 });
 
 const CHOICES: Partial<Record<string, readonly unknown[]>> = {
-  zoom: ZOOMS.map(([z]) => z),
+  zoom: ZOOMS,
   units: ["metric", "imperial"],
   quality: ["low", "medium", "high"],
   device: ["auto", "keyboard", "mouse", "touch", "controller"],
@@ -100,6 +99,7 @@ const RANGE: Record<string, [number, number]> = {
   "wind.from": [-180, 180],
   "wind.gusts": [0, 0.6],
   pack: [0.05, 1],
+  again: [0, 10],
   "screen.width": [0, 300],
   "screen.distance": [15, 500],
   volume: [0, 1],
@@ -114,7 +114,7 @@ function take(base: unknown, from: unknown, path: string): unknown {
   if (path === "profiles") return isObject(from) ? goodProfiles(from) : base;
   if (path === "lessons") return isObject(from) ? from : base;
   if (path === "keys") {
-    const known = [...ACTIONS, ...KEY_STICKS].map(([k]) => k as string);
+    const known = [...ACTIONS, ...KEY_STICKS].map((k) => k as string);
     const out = { ...(base as Loose) };
     if (isObject(from))
       for (const k of known) {
@@ -148,7 +148,10 @@ function goodProfiles(from: Loose): Record<string, Profile> {
 }
 
 /** Steps from an old version to the next. Add one here whenever the meaning of a setting changes. */
-const UPGRADES: Record<number, (s: Loose) => Loose> = {};
+const UPGRADES: Record<number, (s: Loose) => Loose> = {
+  // the small view and the numbers were on for everybody: off until asked for
+  1: (s) => ({ ...s, inset: undefined }),
+};
 
 /** Settings out of any file or store, made fit for this version. Throws when it is something else. */
 export function readSettings(data: unknown): Settings {

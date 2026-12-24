@@ -71,7 +71,7 @@ export class Devices {
       if (down) trims.forEach(([k]) => this.act(k as Action));
       return;
     }
-    for (const [k] of mine) if (ACTIONS.some(([a]) => a === k)) this.act(k as Action);
+    for (const [k] of mine) if (ACTIONS.some((a) => a === k)) this.act(k as Action);
   }
 
   /** Throttle to the bottom, wherever it is held. */
@@ -126,7 +126,7 @@ export class Devices {
     this.keys.step(dt, (k) => s.keys[k].some((c) => this.down.has(c)));
     if (this.pad) {
       const p = this.profile(this.pad);
-      for (const [a] of ACTIONS) {
+      for (const a of ACTIONS) {
         const now = isOn(p.switches[a], this.pad.raw);
         if (now && !this.on.has(a)) this.act(a);
         if (now) this.on.add(a);

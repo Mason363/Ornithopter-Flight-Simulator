@@ -166,6 +166,7 @@ export class Session {
     f.w.fill(0);
     f.R.set(attitude(l.pitch, 0, 0));
     f.touch = null;
+    f.hits.clear();
     if (now < 1) return;
     f.t = 0;
     this.phase = "air";
@@ -210,6 +211,11 @@ export class Session {
 
   get touch(): Touch | null {
     return this.flight.touch;
+  }
+
+  /** Wind where the pilot stands, m/s. */
+  get breeze(): Vec {
+    return this.weather.at(0, 0, 1.7, this.clock);
   }
 
   /** Distance from the pilot, m. */

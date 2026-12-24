@@ -40,6 +40,13 @@ export interface Look {
   /** large picture wide, small one zoomed */
   swap: boolean;
   screen: Omit<Screen, "dots">;
+  /** looks here instead of at the bird */
+  at?: Gaze | null;
+}
+export interface Gaze {
+  bearing: number;
+  up: number;
+  across: number;
 }
 
 export class View {
@@ -59,8 +66,8 @@ export class View {
   private quality: Quality = "high";
   private photo: THREE.Texture | null = null;
   private fresh = true;
-  /** looks here instead of at the bird, while a field is being set up */
-  fixed: { bearing: number; up: number; across: number } | null = null;
+  /** the same while a field is being set up */
+  fixed: Gaze | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -198,8 +205,9 @@ export class View {
 
   /** Turns the head toward the bird, as fast as a pilot follows it. */
   private follow(f: Flight, look: Look, dt: number, width: number): void {
-    if (this.fixed) {
-      Object.assign(this.gaze, this.fixed);
+    const at = this.fixed ?? look.at;
+    if (at) {
+      Object.assign(this.gaze, at);
       return;
     }
     const eyes = this.field?.eyes ?? 1.7;
@@ -281,8 +289,8 @@ export class View {
     const iw = Math.round(clamp(w * 0.24, 120, 360));
     const ih = Math.round(iw * 0.66);
     const x = 8;
-    // under the buttons where they need the whole width
-    const top = w < 700 ? 44 : 8;
+    // under the buttons
+    const top = 64;
     const y = h - ih - top;
     this.paint(x, y, iw, ih, look.swap ? this.gaze.across : wide);
     if (f) this.paintShadow(f);

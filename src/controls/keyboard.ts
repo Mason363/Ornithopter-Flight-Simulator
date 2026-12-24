@@ -3,15 +3,15 @@ import { clamp } from "../model/math.ts";
 import type { Command } from "../model/radio.ts";
 
 export type KeyStick = "rollRight" | "rollLeft" | "noseUp" | "noseDown" | "yawRight" | "yawLeft" | "more" | "less";
-export const KEY_STICKS: [KeyStick, string][] = [
-  ["more", "Throttle up"],
-  ["less", "Throttle down"],
-  ["rollLeft", "Turn left"],
-  ["rollRight", "Turn right"],
-  ["noseUp", "Nose up (pull)"],
-  ["noseDown", "Nose down (push)"],
-  ["yawLeft", "Rudder left"],
-  ["yawRight", "Rudder right"],
+export const KEY_STICKS: KeyStick[] = [
+  "more",
+  "less",
+  "rollLeft",
+  "rollRight",
+  "noseUp",
+  "noseDown",
+  "yawLeft",
+  "yawRight",
 ];
 
 /** Stick travel a second while a key is down, and on the way back. */
