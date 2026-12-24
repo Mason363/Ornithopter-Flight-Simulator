@@ -1,0 +1,24 @@
+{
+  "format": "ornithopter-field",
+  "version": 1,
+  "id": "meadow",
+  "name": "Drawn meadow",
+  "about": "No photo: drawn from this file. Trees all around, 90 to 140 m away.",
+  "horizon": 0.5,
+  "ahead": 0.5,
+  "eyes": 1.7,
+  "sun": [140, 38],
+  "clear": 0.9,
+  "trees": [
+    [-180, 110, 8],
+    [-150, 95, 10],
+    [-110, 90, 9],
+    [-70, 120, 7],
+    [-30, 140, 6],
+    [0, 135, 6],
+    [25, 140, 5],
+    [60, 115, 8],
+    [100, 95, 10],
+    [140, 100, 9]
+  ]
+}
