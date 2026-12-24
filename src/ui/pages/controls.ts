@@ -345,12 +345,18 @@ export function calibrate(menu: Menu, pad: PadState, then = () => menu.show(), s
   let shown = "";
   let last = performance.now();
   let end = 0;
-  menu.live = () => {
+  // the sticks are read more often than a busy computer draws
+  const read = () => {
     const now = performance.now();
-    const dt = Math.min(0.1, (now - last) / 1000);
-    last = now;
     const r = raw();
-    c.feed(r, dt);
+    c.feed(r, Math.min(0.5, (now - last) / 1000));
+    last = now;
+    return r;
+  };
+  const clock = setInterval(read, 10);
+  menu.stop = () => clearInterval(clock);
+  menu.live = () => {
+    const r = read();
     c.bar(r).forEach((v, i) => bars[i] && (bars[i].style.left = `${100 * v}%`));
     const key = `${c.step} ${c.waiting} ${c.silent > 8}`;
     if (key !== shown) {
@@ -367,8 +373,9 @@ export function calibrate(menu: Menu, pad: PadState, then = () => menu.show(), s
       app.settings.profiles[pad.id] = c.result();
       app.keep();
       app.devices.take(pad);
+      end = last;
     }
-    if ((end += dt) > 1.2) then();
+    if (last - end > 1200) then();
   };
   const restart = () => {
     c = new Calibrator(app.devices.profile(pad), motor);

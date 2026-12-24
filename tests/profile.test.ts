@@ -82,13 +82,39 @@ class Pretend {
   readonly c: Calibrator;
   readonly at: Hands = { roll: 0, pitch: 0, throttle: -1, yaw: 0 };
   readonly send: (s: Hands) => number[];
-  constructor(send: (s: Hands) => number[], motor: "too" | "only" | null = null) {
+  /** readings a second, and time since the last one */
+  readonly rate: number;
+  private since = 0;
+  buttons: number[] = [];
+  constructor(send: (s: Hands) => number[], motor: "too" | "only" | null = null, rate = 50) {
     this.send = send;
+    this.rate = rate;
     this.c = new Calibrator(guessProfile("Radio", false, 6, 2), motor);
   }
   hold(change: Partial<Hands>, seconds = 0.6): this {
     Object.assign(this.at, change);
-    for (let t = 0; t < seconds; t += 0.02) this.c.feed(raw(this.send(this.at)), 0.02);
+    for (let t = 0.005; t < seconds; t += 0.01) {
+      this.since += 0.01;
+      if (this.since < 1 / this.rate - 1e-6) continue;
+      this.c.feed(raw(this.send(this.at), this.buttons), this.since);
+      this.since = 0;
+    }
+    return this;
+  }
+  /** Slides there as a hand does. */
+  slide(to: Partial<Hands>, seconds: number): this {
+    const from = { ...this.at };
+    const keys = Object.keys(to) as (keyof Hands)[];
+    for (let t = 0.01; t <= seconds + 1e-6; t += 0.01)
+      this.hold(Object.fromEntries(keys.map((k) => [k, from[k] + ((to[k]! - from[k]) * t) / seconds])), 0.01);
+    return this;
+  }
+  /** Both sticks round, one turn in this time. */
+  turn(times: number, seconds = 1.2): this {
+    for (let t = 0; t < times * seconds; t += 0.01) {
+      const [x, y] = [Math.sin((2 * Math.PI * t) / seconds) * 1.2, Math.cos((2 * Math.PI * t) / seconds) * 1.2];
+      this.hold({ roll: cut(x), yaw: cut(x), pitch: cut(y), throttle: cut(y) }, 0.01);
+    }
     return this;
   }
   /** Both sticks along the edges, some times round. */
@@ -113,6 +139,15 @@ class Pretend {
   }
   rest(throttle = -1): this {
     return this.hold({ roll: 0, pitch: 0, yaw: 0, throttle }, 1.2);
+  }
+  /** The same as `moves`, held as long as somebody holds it who waits for the picture. */
+  slow(): this {
+    for (const k of ["roll", "pitch", "yaw"] as const)
+      this.slide({ [k]: 1 }, 0.2)
+        .hold({}, 1)
+        .slide({ [k]: 0 }, 0.06)
+        .hold({}, 0.8);
+    return this;
   }
   /** Each stick once, back to the middle after it. */
   moves(): this {
@@ -264,5 +299,98 @@ describe("calibration", () => {
     for (let i = 0; i < 500; i++) c.feed(raw([0, 0, 0, 0]), 0.02);
     expect(c.step).toBe("ends");
     expect(c.silent).toBeGreaterThan(8);
+  });
+
+  /** An FS-i6X: ends at .7087, roll reversed, switch A as two buttons that swap. */
+  const flysky = (s: Hands) => [-s.roll, -s.pitch, s.throttle, s.yaw, 0, 0].map((v) => 0.7087 * v);
+  const [OFF, RUN] = [
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  for (const rate of [100, 60, 8, 4])
+    describe(`at ${rate} readings a second`, () => {
+      const fresh = (send = flysky, buttons = OFF) => {
+        const p = new Pretend(send, "too", rate);
+        p.buttons = buttons;
+        return p;
+      };
+      const finish = (p: Pretend) => p.turn(5).hold({ roll: 0, pitch: 0, yaw: 0, throttle: -1 }, 2).slow().c;
+
+      it("finds the switch after the stick that opened the panel went back", () => {
+        for (const held of [0, 0.2, 1]) {
+          const p = fresh();
+          // it opens on the way up: a little further, a third of the way, then down again
+          p.at.throttle = -0.6;
+          p.slide({ throttle: -0.33 }, 0.15).hold({}, held).slide({ throttle: -1 }, 0.25).hold({}, 0.4);
+          expect(p.c.step).toBe("motor");
+          p.buttons = RUN;
+          p.hold({}, 1.6);
+          expect(p.c.step).toBe("ends");
+          const c = finish(p);
+          expect(c.step).toBe("done");
+          const r = c.result();
+          expect(motorSwitch(r, raw(flysky(REST_HANDS), RUN))).toBe(true);
+          expect(motorSwitch(r, raw(flysky(REST_HANDS), OFF))).toBe(false);
+          expect(r.sticks.roll).toMatchObject({ axis: 0, reverse: true });
+          expect(r.sticks.throttle!.min).toBeCloseTo(-0.7087);
+        }
+      });
+      it("finds it although the sticks are still on their way, or were pushed before", () => {
+        const p = fresh();
+        p.slide({ throttle: 1 }, 0.4).slide({ throttle: -1 }, 0.4).slide({ roll: 1 }, 0.2).hold({}, 0.5);
+        p.buttons = RUN;
+        p.slide({ roll: 0 }, 0.06).slide({ pitch: 0.5 }, 0.3).slide({ pitch: 0 }, 0.06);
+        expect(p.c.step).toBe("motor");
+        expect(p.hold({}, 1.6).c.step).toBe("ends");
+        expect(motorSwitch(finish(p).result(), raw(flysky(REST_HANDS), RUN))).toBe(true);
+      });
+      it("goes on when the sticks circle straight away, and has no switch then", () => {
+        const p = fresh().turn(4);
+        expect(p.c.step).not.toBe("motor");
+        const c = finish(p);
+        expect(c.step).toBe("done");
+        expect(motorSwitch(c.result(), raw(flysky(REST_HANDS), OFF))).toBeNull();
+      });
+      it("is not hurried by a stick moved once or twice, nor by waiting", () => {
+        const p = fresh();
+        p.slide({ throttle: 1 }, 0.4).slide({ throttle: -1 }, 0.4).hold({}, 1.5).slide({ throttle: 1 }, 0.4);
+        p.slide({ throttle: -1 }, 0.4).hold({}, 20);
+        expect(p.c.step).toBe("motor");
+        expect(p.c.silent).toBe(0);
+      });
+      it("finds a switch that comes as an axis, and one that holds the throttle", () => {
+        for (const own of [true, false]) {
+          let run = false;
+          const send = (s: Hands) => {
+            const v = flysky(s);
+            if (own) v[4] = run ? 0.7087 : -0.7087;
+            else v[2] = run ? 0.7087 * (0.35 + 0.65 * s.throttle) : -0.7087;
+            return v;
+          };
+          const p = fresh(send, []).slide({ roll: 0.5 }, 0.2).slide({ roll: 0 }, 0.06).hold({}, 1);
+          run = true;
+          expect(p.hold({}, 1.6).c.step).toBe("ends");
+          const c = finish(p);
+          expect(c.step).toBe("done");
+          const r = c.result();
+          expect(motorSwitch(r, raw(send(REST_HANDS)))).toBe(true);
+          run = false;
+          expect(motorSwitch(r, raw(send(REST_HANDS)))).toBe(false);
+        }
+      });
+    });
+  it("asks again when a stick jumped like a switch between two slow readings", () => {
+    const p = new Pretend(flysky, "too", 8);
+    p.buttons = OFF;
+    p.at.throttle = 0;
+    p.hold({}, 1).hold({ throttle: -1 }, 1.6);
+    expect(p.c.step).toBe("ends");
+    p.turn(5).hold({ roll: 0, pitch: 0, yaw: 0, throttle: -1 }, 2).slow();
+    expect(p.c.step).toBe("motor");
+    p.buttons = RUN;
+    p.hold({}, 1.6);
+    expect(p.c.step).toBe("done");
+    expect(motorSwitch(p.c.result(), raw(flysky(REST_HANDS), OFF))).toBe(false);
+    expect(p.c.result().sticks.throttle).toMatchObject({ axis: 2 });
   });
 });

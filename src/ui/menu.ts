@@ -74,7 +74,9 @@ export class Menu {
       this.close();
     };
     window.addEventListener("keydown", key, true);
+    const stop = this.stop;
     this.stop = () => {
+      stop?.();
       window.removeEventListener("keydown", key, true);
       if (!devices.profile(pad).calibrated) devices.refuse();
     };

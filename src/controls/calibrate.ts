@@ -26,53 +26,123 @@ const SPRINGS = 2.5;
 /** A stick that springs back stands this near the middle of its travel. */
 const CENTRE = 0.07;
 
-/** A switch jumps, a stick glides: largest step against the whole way. */
-const JUMP = 0.3;
-/** Nothing more happens for this long, s: the switch is where it should be. */
+/** An input that stood this long, s, has a place of its own; a switch left alone this long is where it should be. */
+const STOOD = 0.3;
 const SETTLED = 1;
+/** Readings further apart than this, s, may miss how a stick moves. */
+const SURE = 0.03;
 
-/** Finds the switch that is moved. Where it is left counts as on. */
+/** One axis or button, watched for being a switch. */
+interface Way {
+  from: number;
+  still: number;
+  /** where it stood last; null: not yet */
+  place: number | null;
+  /** movements since then, and whether their readings came quickly enough to show a glide */
+  moves: number;
+  sure: boolean;
+  /** where it stood before it jumped here */
+  other: number | null;
+  /** movements right after another: no switch does that */
+  glides: number;
+  /** last far point, and how often it turned back from one */
+  far: number;
+  way: -1 | 0 | 1;
+  turns: number;
+}
+
+/**
+ * Finds the switch that is moved. Where it is left counts as on. A switch jumps from place to place, a stick glides.
+ * When the readings come too slowly to see that, only the places of a switch count: the ends, and never a last
+ * place in the middle, where sticks go by themselves.
+ */
 export class SwitchFinder {
   found: Switch | null = null;
-  /** sticks are moving, no switch */
-  sticks = false;
+  /** where the switch was before, that is off */
+  off = 0;
+  /** both sticks go round: there is no switch */
+  round = false;
+  private readonly known: Partial<Record<number, { min: number; max: number }>>;
   private quiet = 0;
-  private last: number[] = [];
-  private ways: { all: number; jump: number; seen: number[] }[] = [];
+  private ways: Way[] = [];
+
+  /** `known`: travel of the sticks, where it is known already. */
+  constructor(known: Partial<Record<number, { min: number; max: number }>> = {}) {
+    this.known = known;
+  }
 
   feed(raw: Raw, dt: number): void {
     const n = raw.axes.length;
     const now = [...raw.axes, ...raw.buttons];
-    if (this.last.length !== now.length) {
-      this.last = now;
-      this.ways = now.map((v) => ({ all: 0, jump: 0, seen: [v] }));
+    if (this.ways.length !== now.length)
+      this.ways = now.map((v, i) => ({
+        from: v,
+        still: 0,
+        // a stick may be on its way when this begins, a button never is
+        place: i < n ? null : v,
+        moves: 0,
+        sure: true,
+        other: null,
+        glides: 0,
+        far: v,
+        way: 0,
+        turns: 0,
+      }));
+    this.quiet += dt;
+    now.forEach((v, i) => this.watch(this.ways[i], v, dt, i < n));
+    if (this.quiet >= SETTLED) for (const w of this.ways) w.turns = w.way = 0;
+    const turned = this.ways.filter((w, i) => i < n && w.glides > 2 && w.turns > 2);
+    this.round = turned.length > 1 || turned.some((w) => w.turns > 4);
+    const fit = this.ways.flatMap((w, i) => (w.other !== null && w.still >= SETTLED && this.fits(w, i, n) ? [i] : []));
+    // some radios send every place of a switch as a button of its own: the one that is pressed now
+    const i = fit.find((k) => k >= n && now[k] > 0.5) ?? fit.find((k) => k >= n) ?? fit[0];
+    if (i === undefined) return;
+    const here = now[i];
+    this.off = this.ways[i].other!;
+    const low = here < this.off;
+    this.found =
+      i < n ? { axis: i, above: (here + this.off) / 2, low } : { button: i - n, ...(low ? { released: true } : {}) };
+  }
+
+  private watch(w: Way, v: number, dt: number, axis: boolean): void {
+    if (Math.abs(v - w.from) > 0.03) {
+      w.sure = dt <= SURE && (w.sure || !w.moves);
+      w.moves++;
+      if (w.still + dt < STOOD) w.glides++;
+      w.from = v;
+      w.still = 0;
+      if (axis) this.quiet = 0;
+    } else w.still += dt;
+    if (w.still >= STOOD) {
+      // a switch of three places may show the middle one on its way
+      const jumped = w.moves <= (w.sure ? 2 : 1);
+      if (w.moves && w.place !== null && Math.abs(v - w.place) >= 0.2) w.other = jumped ? w.place : null;
+      w.place = v;
+      w.moves = 0;
+    }
+    if (!w.way) {
+      if (Math.abs(v - w.far) > 0.5) [w.way, w.far] = [v > w.far ? 1 : -1, v];
       return;
     }
-    this.quiet += dt;
-    now.forEach((v, i) => {
-      const w = this.ways[i];
-      const by = Math.abs(v - this.last[i]);
-      w.all += by;
-      w.jump = Math.max(w.jump, by);
-      if (by < 0.05) return;
-      this.quiet = 0;
-      w.seen.push(v);
-    });
-    this.last = now;
-    const way = (w: { all: number }) => w.all;
-    this.sticks = this.ways.some((w, i) => i < n && w.all > 0.5 && w.jump < JUMP * w.all);
-    if (this.sticks || this.quiet < SETTLED) return;
-    const most = this.ways.reduce((a, b) => (way(b) > way(a) ? b : a), this.ways[0]);
-    if (!most || most.seen.length < 2 || most.jump < 0.2) return;
-    const i = this.ways.indexOf(most);
-    const here = now[i];
-    const other = most.seen.reduce((a, b) => (Math.abs(b - here) > Math.abs(a - here) ? b : a));
-    if (Math.abs(other - here) < 0.2) return;
-    const low = here < other;
-    this.found =
-      i < n ? { axis: i, above: (here + other) / 2, low } : { button: i - n, ...(low ? { released: true } : {}) };
+    if ((v - w.far) * w.way > 0) w.far = v;
+    else if (Math.abs(v - w.far) > 0.5) {
+      w.turns++;
+      w.way = w.way > 0 ? -1 : 1;
+      w.far = v;
+    }
+  }
+
+  private fits(w: Way, i: number, axes: number): boolean {
+    if (i >= axes) return true;
+    const stick = this.known[i];
+    if (stick) return beyond(stick, w.other!);
+    if (w.glides > 1) return false;
+    const end = Math.abs(w.other!) > 0.6 || Math.abs(w.other!) < 0.05;
+    return w.sure || (end && Math.abs(w.from) > 0.05);
   }
 }
+/** Is a value outside a stick's travel? Only a switch that holds the channel gets there. */
+const beyond = (s: { min: number; max: number }, v: number) => Math.max(s.min - v, v - s.max) > 0.08 * (s.max - s.min);
 
 interface Axis {
   min: number;
@@ -94,8 +164,10 @@ export class Calibrator {
   silent = 0;
   private readonly old: Profile;
   private readonly only: boolean;
-  private readonly switches = new SwitchFinder();
+  private switches = new SwitchFinder();
   private motor: Switch | null = null;
+  /** the switch is asked for a second time, after the sticks */
+  private again = false;
   /** the tail channels with the left stick all the way up */
   private top: number[] | null = null;
   private axes: Axis[] = [];
@@ -132,11 +204,10 @@ export class Calibrator {
   }
 
   private findSwitch(raw: Raw, dt: number): void {
-    this.silent += dt;
     this.switches.feed(raw, dt);
     this.motor = this.switches.found;
     // no such switch: the pilot simply starts with the sticks
-    if (this.motor || (this.switches.sticks && !this.only)) this.skip();
+    if (this.motor || (this.switches.round && !this.only && !this.again)) this.skip();
   }
 
   private watch(x: Axis, v: number, dt: number): void {
@@ -262,14 +333,23 @@ export class Calibrator {
       top: "done",
     };
     if (this.step === "motor") {
-      this.silent = 0;
-      this.step = this.only ? "done" : "ends";
+      this.step = this.only || this.again ? "done" : "ends";
       return;
     }
     this.step = next[this.step] ?? this.step;
     if (this.step === "yaw" && !this.left()) this.step = "top";
     // only a radio that mixes may raise the tail by itself
     if (this.step === "top" && !this.radioMixes) this.step = "done";
+    if (this.step === "done") this.check();
+  }
+  /** What was taken for the switch turned out to be a stick: once more, now that the sticks are known. */
+  private check(): void {
+    const m = this.motor;
+    if (!m || !("axis" in m) || !this.isStick(m.axis) || beyond(this.axes[m.axis], this.switches.off)) return;
+    this.motor = null;
+    this.again = true;
+    this.switches = new SwitchFinder(Object.fromEntries(this.sticks().map((i) => [i, this.axes[i]])));
+    this.step = "motor";
   }
   /** Throttle up, the rest let go: the tail's true middle, without what the low stick adds. */
   private atTop(a: readonly number[]): void {
@@ -284,7 +364,7 @@ export class Calibrator {
     if ((t.reverse ? 1 - share : share) < 0.9) return;
     if (Math.min(...this.sticks().map((i) => this.axes[i].still)) < STILL) return;
     this.top = [...a];
-    this.step = "done";
+    this.skip();
   }
   /** Ends of a tail channel without what the low stick adds: that hides the lower one and moves the upper. */
   private bare(i: number): { min: number; max: number } {
