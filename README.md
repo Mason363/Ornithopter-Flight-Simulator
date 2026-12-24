@@ -19,19 +19,21 @@ npm run check    # format, lint, types, tests
 
 ## Controls
 
-|                         |                                                                           |
-| ----------------------- | ------------------------------------------------------------------------- |
-| Radio with USB joystick | plug in, switch on, move a stick, press the radio sign, follow the sticks |
-| Game controller         | plug in, move a stick                                                     |
-| Mouse, touch            | drag to steer; two sticks on a touch screen, modes 1 to 4                 |
-| Keys                    | W S throttle, arrows turn and nose, Space throw, R again, Z zoom, P pause |
-| Next flight             | by itself after 3 s, or throttle down and up                              |
+|                         |                                                                                    |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| Radio with USB joystick | plug in, switch on, move a stick, press the radio sign, follow the sticks          |
+| Game controller         | plug in, move a stick                                                              |
+| Mouse, touch            | drag to steer; two sticks on a touch screen, modes 1 to 4                          |
+| Keys                    | W S throttle, arrows turn and nose, Space throw, X motor, R again, Z zoom, P pause |
+| Next flight             | by itself after 3 s, or throttle down and up                                       |
 
 Every axis, switch and key can be set. A tail mixed in the radio is noticed and not mixed twice.
 
+Left stick down is the slow beat: that is how it comes down. The motor switch is for the grass.
+
 ## Lessons
 
-Launch, level flight, turns, coming back, motor off, landing, trimming, a whole first flight, wind with gusts. `?` says what counts as a pass and, after a crash, what to do better.
+Launch, level flight, slow beat, landing, a first flight, turns, coming back, trimming, a dead motor, a whole flight, wind with gusts. `?` says what counts as a pass and, after a crash, what to do better.
 
 ## Add a bird or a field
 
