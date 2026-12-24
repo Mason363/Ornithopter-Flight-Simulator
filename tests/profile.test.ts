@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { axisMap, guessProfile, isOn, readProfile, shape, shapeThrottle, type Raw } from "../src/controls/profile.ts";
-import { Calibrator } from "../src/controls/calibrate.ts";
+import {
+  axisMap,
+  guessProfile,
+  isOn,
+  motorSwitch,
+  readProfile,
+  shape,
+  shapeThrottle,
+  type Raw,
+} from "../src/controls/profile.ts";
+import { Calibrator, SwitchFinder } from "../src/controls/calibrate.ts";
 
 const raw = (axes: number[], buttons: number[] = []): Raw => ({ axes, buttons });
 
@@ -70,11 +79,12 @@ interface Hands {
 }
 /** Moves a pretend radio through the calibration. `send` turns stick positions into what the radio sends. */
 class Pretend {
-  readonly c = new Calibrator(guessProfile("Radio", false, 6, 2));
+  readonly c: Calibrator;
   readonly at: Hands = { roll: 0, pitch: 0, throttle: -1, yaw: 0 };
   readonly send: (s: Hands) => number[];
-  constructor(send: (s: Hands) => number[]) {
+  constructor(send: (s: Hands) => number[], motor: "too" | "only" | null = null) {
     this.send = send;
+    this.c = new Calibrator(guessProfile("Radio", false, 6, 2), motor);
   }
   hold(change: Partial<Hands>, seconds = 0.6): this {
     Object.assign(this.at, change);
@@ -111,6 +121,7 @@ class Pretend {
   }
 }
 const cut = (v: number) => Math.max(-1, Math.min(1, v));
+const REST_HANDS: Hands = { roll: 0, pitch: 0, throttle: -1, yaw: 0 };
 const plain = (s: Hands) => [cut(s.roll) * 0.9, -cut(s.pitch) * 0.9, s.throttle * 0.9, s.yaw * 0.9];
 
 describe("calibration", () => {
@@ -137,9 +148,10 @@ describe("calibration", () => {
       s.throttle,
       s.yaw,
     ];
-    const { c } = new Pretend(send).hold({}).circle().rest().moves();
+    const { c } = new Pretend(send).hold({}).circle().rest().moves().hold({ throttle: 1 }, 1);
     expect(c.step).toBe("done");
     expect(c.radioMixes).toBe(true);
+    expect(c.result().lifts).toBeUndefined();
     const p = c.result();
     expect(p.mixing).toBe("radio");
     // stick right: right half up, left half down; not mixed a second time
@@ -181,6 +193,71 @@ describe("calibration", () => {
     const p = new Pretend((s) => [...plain(s), on]).hold({}).circle(1);
     on = 1;
     expect(p.circle(4).rest().moves().c.step).toBe("done");
+  });
+  it("finds the tail's true middle when the radio raises the tail with the left stick", () => {
+    const lift = (s: Hands) => 0.3 * Math.max(0, -s.throttle);
+    const send = (s: Hands) => [
+      cut(0.5 * s.pitch + 0.5 * s.roll + lift(s)),
+      cut(0.5 * s.pitch - 0.5 * s.roll + lift(s)),
+      s.throttle,
+      s.yaw,
+    ];
+    const p = new Pretend(send).hold({}).circle().rest().moves();
+    expect(p.c.step).toBe("top");
+    expect(p.c.waiting).toBe(false);
+    p.hold({ throttle: 1 }, 1);
+    const r = p.c.result();
+    expect(r).toMatchObject({ mixing: "radio", lifts: true });
+    expect(r.tail!.right.mid).toBeCloseTo(0);
+    // full forward with the throttle up, which the circling never showed
+    expect(r.tail!.right.min).toBeCloseTo(-1, 1);
+    expect(r.tail!.left.min).toBeCloseTo(-1, 1);
+    expect(readProfile(r, raw(send({ ...REST_HANDS, throttle: 1 })), 0, 0.02).input).toMatchObject({
+      mixed: { right: 0, left: 0, throttle: 1, lifts: true },
+    });
+  });
+  it("finds the motor switch first, wherever its on is", () => {
+    for (const run of [1, -1]) {
+      let sw = -run;
+      const p = new Pretend((s) => [...plain(s), sw], "too").hold({}, 0.5);
+      expect(p.c.step).toBe("motor");
+      sw = run;
+      p.hold({}, 1.2);
+      expect(p.c.step).toBe("ends");
+      const r = p.circle().rest().moves().c.result();
+      expect(motorSwitch(r, raw([0, 0, 0, 0, run]))).toBe(true);
+      expect(motorSwitch(r, raw([0, 0, 0, 0, -run]))).toBe(false);
+    }
+  });
+  it("sees that the switch acts on the throttle channel itself", () => {
+    // held: channel at the very bottom; run: from 35 % up
+    let run = false;
+    const p = new Pretend((s) => [s.roll, s.pitch, run ? 0.35 + 0.65 * s.throttle : -1, s.yaw], "too").hold({}, 0.5);
+    run = true;
+    const r = p.hold({}, 1.2).circle().rest().moves().c.result();
+    expect(r.motor).toBeUndefined();
+    expect(r.hold).toBe(true);
+    expect(motorSwitch(r, raw([0, 0, -0.3, 0]))).toBe(true);
+    expect(motorSwitch(r, raw([0, 0, -1, 0]))).toBe(false);
+    expect(readProfile(r, raw([0, 0, -0.3, 0]), 0, 0.02).throttle).toBe(0);
+  });
+  it("goes on with the sticks when there is no motor switch", () => {
+    const p = new Pretend(plain, "too").hold({}).circle(4).rest().moves();
+    expect(p.c.step).toBe("done");
+    expect(motorSwitch(p.c.result(), raw([0, 0, 0, 0]))).toBeNull();
+  });
+  it("adds the motor switch to an old calibration without touching it", () => {
+    const old = new Pretend(plain).hold({}).circle().rest().moves().c.result();
+    const c = new Calibrator(old, "only");
+    for (let t = 0; t < 3; t += 0.02) c.feed(raw([0, 0, 0, 0], [t > 1 ? 1 : 0]), 0.02);
+    expect(c.step).toBe("done");
+    expect(c.result()).toEqual({ ...old, motor: { button: 0 } });
+  });
+  it("takes a switch moved away and back for on where it was left", () => {
+    const f = new SwitchFinder();
+    for (let t = 0; t < 3; t += 0.02) f.feed(raw([t > 0.5 && t < 1.2 ? 1 : -1]), 0.02);
+    expect(isOn(f.found!, raw([-1]))).toBe(true);
+    expect(isOn(f.found!, raw([1]))).toBe(false);
   });
   it("notices that nothing moves", () => {
     const c = new Calibrator(guessProfile("Radio", false, 4, 2));

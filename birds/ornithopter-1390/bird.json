@@ -144,6 +144,15 @@
     "nose": 12.0,
     "roll": 20.0
   },
+  "radio": {
+    "throttle": [0.35, 0.51, 0.68, 0.84, 1.0],
+    "lift": 10.0,
+    "switch": true,
+    "lost": {
+      "after": 2.0,
+      "tail": 34.0
+    }
+  },
   "stall": {
     "cn": 1.0,
     "beat": 1.5

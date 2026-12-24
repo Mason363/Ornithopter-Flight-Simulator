@@ -15,7 +15,11 @@ export type Tip =
   | "throttle"
   | "sink"
   | "flare"
-  | "near";
+  | "near"
+  | "chop"
+  | "cut"
+  | "dead"
+  | "switch";
 
 export interface Report {
   ending: Ending;
@@ -53,6 +57,8 @@ function why(session: Session): Tip {
   const now = trail[trail.length - 1];
   const full = Math.max(...trail.slice(0, 20).map((s) => s.command.throttle));
   if (now.t < 3 && !session.setup.start && full < 0.8) return "throttleFirst";
+  if (session.dead) return "dead";
+  if (!now.run) return "cut";
   const steep = Math.max(...end.map((s) => Math.abs(s.bank)));
   const toward = end.filter((s) => {
     // flying to the pilot, and the stick pushed the bank further
@@ -63,15 +69,25 @@ function why(session: Session): Tip {
   }).length;
   if (toward > end.length * 0.35) return "lowWing";
   if (swings(last(trail, 6)) >= 4) return "small";
-  if (steep > 60) return "bank";
   const low = Math.min(...end.map((s) => s.pitch));
-  const high = Math.max(...last(trail, 5).map((s) => s.pitch));
-  if (high > 45 && low < 10) return "nose";
   const pushed = end.reduce((s, q) => s + q.command.pitch, 0) / end.length;
+  if (low < -25 && pushed < -0.5) return "push";
+  if (steep > 60) return "bank";
+  const high = Math.max(...last(trail, 5).map((s) => s.pitch));
+  const back = last(trail, 5);
+  const chopped = back.some((s, i) => i > 0 && s.command.throttle < 0.05 && back[i - 1].command.throttle > 0.05);
+  if (high > 45 && low < 10) return chopped ? "chop" : "nose";
   if (low < -25) return pushed < -0.2 ? "push" : "dive";
-  if (now.command.throttle < 0.35) return "motor";
+  if (now.command.throttle < 0.35 && !session.bird.radio.switch) return "motor";
   if (now.soc < 0.08) return "empty";
-  return now.command.throttle < 0.8 ? "throttle" : "sink";
+  return now.command.throttle < 0.05 || now.command.throttle > 0.8 ? "sink" : "throttle";
+}
+
+/** Came down with the motor switched off. */
+function cutInAir(s: Session): boolean {
+  if (!s.touch || s.dead) return false;
+  const before = s.trail.filter((q) => q.t <= s.touch!.t);
+  return before.length > 0 && !before[before.length - 1].run;
 }
 
 /** One breaking speed for every part: the bird's file gives no other. */
@@ -85,10 +101,13 @@ export function report(s: Session): Report | null {
   const { ending, touch } = s;
   if (!ending) return null;
   let tip: Tip | null;
+  const left = ending === "landed" && s.run && s.bird.radio.switch;
   if (ending === "trees" || ending === "lost") tip = "near";
   else if (ending !== "landed") tip = why(s);
   // down again within seconds of the throw: that was no landing
   else if (!s.setup.start && touch && touch.t < 4) tip = why(s);
+  else if (cutInAir(s)) tip = "cut";
+  else if (left) tip = "switch";
   else tip = touch && touch.hit > s.bird.breaks / 2 ? "flare" : null;
   return { ending, broken: broken(s), tip };
 }

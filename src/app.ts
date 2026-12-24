@@ -5,7 +5,7 @@ import type { Action } from "./controls/profile.ts";
 import { conditions, type Conditions } from "./sim/conditions.ts";
 import { LESSONS, type Goal, type Judge, type Lesson, type Progress } from "./sim/lessons.ts";
 import { report, type Report } from "./sim/report.ts";
-import { REST, Session, type Input } from "./sim/session.ts";
+import { REST, Session } from "./sim/session.ts";
 import { load, save, ZOOMS, type Settings, type Store } from "./settings/settings.ts";
 import { Sound } from "./sound/sound.ts";
 import { inTrees } from "./view/field.ts";
@@ -30,11 +30,8 @@ const LOW = 0.05;
 const RAISED = 0.3;
 /** Full throttle for this long, s, throws the bird. */
 const FULL = 1.2;
-/** Throttle on the start page: slow beats. */
+/** Throttle on the start page for a bird without a slow beat of its own. */
 const SHOW = 0.3;
-
-const motorOff = (i: Input): Input =>
-  "mixed" in i ? { mixed: { ...i.mixed, throttle: 0 } } : { command: { ...i.command, throttle: 0 } };
 
 export class App {
   settings: Settings;
@@ -53,8 +50,10 @@ export class App {
   swap = false;
   /** a panel is open: switches throw nothing */
   busy = false;
-  /** the throttle was at the bottom since the last flight: until then the motor stays off */
+  /** the motor stays dead until it has been told once to be off: by its switch, or by the throttle at the bottom */
   armed = false;
+  /** motor switch of those who have none: a key, or a button on the screen */
+  off = false;
   /** seconds since the flight, or the lesson, was over */
   idle = 0;
   onMenu: () => void = () => undefined;
@@ -62,6 +61,7 @@ export class App {
   private seen = 0;
   private full = 0;
   private counted = false;
+  /** the same since the flight was over: the next one may begin */
   private low = false;
   private seed = Math.floor(Math.random() * 1e9);
 
@@ -137,9 +137,16 @@ export class App {
   /** What the pilot has to do now. */
   get goal(): Goal | null {
     if (this.page === "start" || this.over) return null;
-    if (!this.waits) return this.progress?.goal ?? null;
-    if (!this.armed) return { sign: "throttleDown" };
-    const { throttle } = this.session.command;
+    const s = this.session;
+    const { throttle } = s.command;
+    if (!this.waits) {
+      if (!this.bird.bird.radio.switch || s.dead) return this.progress?.goal ?? null;
+      // off is for the grass only
+      if (s.touch) return s.run ? { sign: "motorOff" } : null;
+      return s.run ? (this.progress?.goal ?? null) : { sign: "motorOn" };
+    }
+    if (!this.armed) return { sign: this.devices.motor === null || this.wait > 0 ? "throttleDown" : "motorOff" };
+    if (!s.run) return { sign: throttle > LOW ? "throttleDown" : "motorOn" };
     if (this.wait > 0) return throttle < READY ? { sign: "throttleUp" } : null;
     return { sign: throttle < 0.9 ? "throttleUp" : "launch" };
   }
@@ -155,6 +162,7 @@ export class App {
       wind: { ...(l ? (l.wind ?? CALM) : s.wind), seed: this.seed },
       soc: s.pack,
       start: l?.start,
+      dies: l?.dies && l.dies[0] + Math.random() * (l.dies[1] - l.dies[0]),
       trees: (x, y, z) => inTrees(field, x, y, z),
     });
     this.judge = l?.judge() ?? null;
@@ -166,6 +174,8 @@ export class App {
     this.counted = this.reported = false;
     this.wait = l?.start ? LOOK : 0;
     this.armed = this.low;
+    this.off = false;
+    this.session.run = false;
     this.low = false;
     this.devices.cut();
     this.view.jump();
@@ -181,7 +191,7 @@ export class App {
         if (this.busy) return;
         if (this.page === "start") this.go();
         else if (this.over) this.goOn();
-        else if (this.armed) this.session.launch();
+        else if (this.session.run) this.session.launch();
         break;
       case "restart":
         if (this.page === "field" && !this.busy) this.restart();
@@ -195,7 +205,8 @@ export class App {
         this.swap = !this.swap;
         break;
       case "cut":
-        this.devices.cut();
+        if (this.bird.bird.radio.switch) this.off = !this.off;
+        else this.devices.cut();
         break;
       case "trimLeft":
         return step("roll", -TRIM);
@@ -219,10 +230,11 @@ export class App {
     const s = this.session;
     const start = this.page === "start";
     const input = this.devices.read(dt);
-    s.input(start ? { command: { ...REST, throttle: SHOW } } : input);
+    s.input(start ? { command: { ...REST, throttle: this.bird.bird.radio.throttle[0] ? 0 : SHOW } } : input);
+    if (start) s.run = true;
     Object.assign(s.trim, this.trim);
     if (start) s.advance(dt);
-    else if (!this.paused) this.fly(input, dt);
+    else if (!this.paused) this.fly(dt);
     const c = this.settings;
     const wide = window.innerWidth;
     const width = c.screen.width
@@ -241,24 +253,30 @@ export class App {
     this.sound.update(s.flight, c.volume, quiet);
   }
   /** The time that passed, in the hand, in the air or after it. */
-  private fly(input: Input, dt: number): void {
+  private fly(dt: number): void {
     const s = this.session;
     const { throttle } = s.command;
-    if (throttle < LOW) this.armed = this.low = true;
+    // a real switch must have been off once, as the controller in the bird demands; in the air the stick will do
+    const real = this.bird.bird.radio.switch ? this.devices.motor : null;
+    if (real === null ? throttle < LOW : !real) this.armed = this.low = true;
+    if (this.wait > 0 && throttle < LOW) this.armed = true;
+    s.run = this.armed && (real ?? !this.off);
+    s.lost = this.devices.lost && s.phase === "air";
+    // a radio without the switch: nothing to teach, the simulator does it
+    if (s.touch && real === null && this.devices.source === "controller") this.off = true;
     if (this.over) {
       this.idle += dt;
       const { again } = this.settings;
-      if ((this.low && throttle > RAISED) || (again && this.idle > again)) return this.goOn();
+      const now = real ?? throttle > RAISED;
+      if ((this.low && now) || (again && this.idle > again)) return this.goOn();
     }
-    // a throttle left up must not start the motor in the hand, as on a real bird
-    if (this.waits && !this.armed) s.input(motorOff(input));
     if (this.wait > 0) {
-      if (this.armed && throttle >= READY) this.wait -= dt;
+      if (s.run && throttle >= READY) this.wait -= dt;
       return;
     }
     if (s.phase === "hand") {
       const { source } = this.devices;
-      this.full = s.command.throttle > 0.95 ? this.full + dt : 0;
+      this.full = s.run && throttle > 0.95 ? this.full + dt : 0;
       if (this.settings.autoThrow && this.full > FULL && (source === "controller" || source === "touch")) s.launch();
     }
     s.advance(dt);

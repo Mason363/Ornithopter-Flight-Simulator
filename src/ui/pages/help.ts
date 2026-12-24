@@ -42,6 +42,7 @@ export function helpPage({ app }: Menu): Node[] {
         line("turnRight", text.sticks.roll, "rollLeft", "rollRight"),
         line("up", text.sticks.pitch, "noseUp", "noseDown"),
         line("launch", text.actions.launch, "launch"),
+        app.bird.bird.radio.switch && line("motorOn", text.motor, "cut"),
         line("again", text.again, "restart"),
         line("trim", text.signs.trim, "trimLeft", "trimRight", "trimUp", "trimDown"),
         line("eye", text.zoom, "zoom", "swap"),

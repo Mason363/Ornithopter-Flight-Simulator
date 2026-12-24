@@ -7,6 +7,8 @@ import { text } from "../text/index.ts";
 import { h, round } from "./dom.ts";
 import { icon, svg, type Icon } from "./icons.ts";
 import type { Menu } from "./menu.ts";
+import { radioState } from "./pages/controls.ts";
+import { keyName } from "./pages/help.ts";
 import { plan } from "./plan.ts";
 import { touchPads } from "./touch.ts";
 
@@ -36,6 +38,7 @@ export class Hud {
   private readonly gauges: HTMLElement;
   private readonly dots = [h("i"), h("i")];
   private readonly sticks = h("div", { class: "sticks" }, h("div", null, this.dots[0]), h("div", null, this.dots[1]));
+  private readonly power = round("motorOn", text.motor, () => this.app.act("cut"));
   private readonly pads;
   private readonly finger = matchMedia("(pointer: coarse)");
   private readonly ring = svg("circle", { cx: 26, cy: 26, r: 24, pathLength: 1, class: "ring" });
@@ -51,7 +54,7 @@ export class Hud {
     this.menu = menu;
     const at = (place: string, ...kids: HTMLElement[]) => h("div", { class: `corner ${place}` }, kids);
     const pause = () => app.act("pause");
-    this.flying = at("right faint", round("pause", text.pause, pause));
+    this.flying = at("right faint", this.power, round("pause", text.pause, pause));
     this.paused = [
       at(
         "left",
@@ -118,7 +121,11 @@ export class Hud {
     const { app } = this;
     const s = app.session;
     this.awake -= dt;
-    this.flying.classList.toggle("faint", this.awake <= 0);
+    // the power button is as bright as it is needed
+    const power = app.goal?.sign === "motorOn" || app.goal?.sign === "motorOff";
+    this.flying.classList.toggle("faint", this.awake <= 0 && !power);
+    this.power.classList.toggle("call", power);
+    this.power.setAttribute("aria-pressed", String(s.run));
     const start = app.page === "start";
     const touching = app.settings.device === "touch" || (app.settings.device === "auto" && this.finger.matches);
     const state = [start, app.paused, this.menu.open, app.over, app.progress?.done, s.phase, touching].join();
@@ -129,6 +136,7 @@ export class Hud {
       this.paused.forEach((e) => show(e, !start && app.paused && !this.menu.open));
       this.start.forEach((e) => show(e, start && !this.menu.open));
       show(this.gauges, !start && !(app.over && s.phase === "down"));
+      show(this.power, touching && app.bird.bird.radio.switch);
       show(this.pads.root, touching && !start && !app.paused);
       this.root.classList.toggle("touch", touching);
       this.showCard();
@@ -149,8 +157,9 @@ export class Hud {
 
   private showRadio(): void {
     const { pad } = this.app.devices;
-    const good = pad && this.app.devices.profile(pad).calibrated;
-    this.lamp.className = `lamp ${pad ? (good ? "on" : "off") : ""}`;
+    const state = pad && radioState(this.app, pad);
+    const good = state === "on" || state === "half";
+    this.lamp.className = `lamp ${state ?? ""}`;
     this.radio.classList.toggle("dim", !pad);
     this.radio.title = pad ? (good ? pad.id.replace(/\s*\(.*$/, "") : text.calibrate) : text.noRadio;
   }
@@ -230,11 +239,23 @@ export class Hud {
     const goal = app.paused ? null : (this.note?.goal ?? app.goal);
     const title = app.lesson && app.waits && !app.paused ? app.lesson : null;
     const value = goal?.value === undefined ? "" : this.quantity(goal);
-    const key = `${title?.id}${goal?.sign}${value}`;
+    // without a switch for it the sign names the key
+    const { source, motor } = app.devices;
+    const action =
+      goal?.sign === "launch" ? "launch" : goal?.sign === "motorOn" || goal?.sign === "motorOff" ? "cut" : null;
+    const byKey = action === "cut" ? motor === null && source !== "touch" : source === "keyboard";
+    const press = action && byKey ? app.settings.keys[action].map(keyName).join(" ") : "";
+    const key = `${title?.id}${goal?.sign}${value}${press}`;
     if (key === this.shown) return;
     this.shown = key;
     const pill = (sign: Icon, words: string, name = "") =>
-      h("div", { class: "pill", "aria-label": name || undefined }, icon(sign), words && h("span", null, words));
+      h(
+        "div",
+        { class: "pill", "aria-label": name || undefined },
+        icon(sign),
+        words && h("span", null, words),
+        press && sign === goal?.sign && h("kbd", null, press),
+      );
     this.goal.replaceChildren(
       ...(title ? [pill(title.sign, text.course[title.id].title)] : []),
       ...(goal ? [pill(goal.sign, value, `${text.signs[goal.sign]} ${value}`)] : []),

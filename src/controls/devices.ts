@@ -3,7 +3,16 @@ import { clamp } from "../model/math.ts";
 import { REST, type Input } from "../sim/session.ts";
 import type { Settings } from "../settings/settings.ts";
 import { KeySticks } from "./keyboard.ts";
-import { ACTIONS, guessProfile, isOn, readProfile, type Action, type Profile, type Raw } from "./profile.ts";
+import {
+  ACTIONS,
+  guessProfile,
+  isOn,
+  motorSwitch,
+  readProfile,
+  type Action,
+  type Profile,
+  type Raw,
+} from "./profile.ts";
 
 export type Source = "controller" | "keyboard" | "mouse" | "touch";
 export interface PadState {
@@ -18,6 +27,10 @@ const typing = (e: Event) => e.target instanceof HTMLElement && e.target.closest
 export class Devices {
   source: Source = "keyboard";
   pad: PadState | null = null;
+  /** the controller's motor switch; null: it has none, or something else flies */
+  motor: boolean | null = null;
+  /** the controller was pulled out while it flew */
+  lost = false;
   /** set while keys, sticks or switches are being assigned: nothing flies then */
   listening = false;
   /** sticks on the screen, filled in by the touch pads */
@@ -121,6 +134,7 @@ export class Devices {
     this.pad = this.pick();
     if (this.pad && this.pad.id !== old?.id) this.start = [...this.pad.raw.axes];
     this.choose(s);
+    this.motor = this.pad && this.source === "controller" ? motorSwitch(this.profile(this.pad), this.pad.raw) : null;
     if (this.listening) return { command: { ...REST } };
     this.keys.most = s.keyStick;
     this.keys.step(dt, (k) => s.keys[k].some((c) => this.down.has(c)));
@@ -147,15 +161,25 @@ export class Devices {
   /** The device asked for, or the one used last. */
   private choose(s: Settings): void {
     if (s.device !== "auto") {
+      this.lost = s.device === "controller" && !this.pad && (this.lost || this.source === "controller");
       this.source = s.device;
       if (s.device === "controller" && !this.pad) this.source = "keyboard";
       return;
     }
     const pad = this.pad;
-    if (this.source === "controller" && !pad) this.source = "keyboard";
+    if (this.source === "controller" && !pad) {
+      this.source = "keyboard";
+      this.lost = true;
+    }
+    if (this.lost && pad) {
+      this.source = "controller";
+      this.lost = false;
+    }
     const stick = ["more", "less", "rollLeft", "rollRight", "noseUp", "noseDown"] as const;
-    if (stick.some((k) => s.keys[k].some((c) => this.down.has(c)))) this.source = "keyboard";
-    else if (pad?.raw.axes.some((v, i) => Math.abs(v - (this.start[i] ?? v)) > 0.25)) {
+    if (stick.some((k) => s.keys[k].some((c) => this.down.has(c)))) {
+      this.source = "keyboard";
+      this.lost = false;
+    } else if (pad?.raw.axes.some((v, i) => Math.abs(v - (this.start[i] ?? v)) > 0.25)) {
       this.source = "controller";
       this.start = [...pad.raw.axes];
     }

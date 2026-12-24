@@ -1,3 +1,4 @@
+import type { App } from "../../app.ts";
 import { Calibrator, type Step } from "../../controls/calibrate.ts";
 import { Devices, type PadState } from "../../controls/devices.ts";
 import { KEY_STICKS, type KeyStick } from "../../controls/keyboard.ts";
@@ -5,6 +6,7 @@ import {
   ACTIONS,
   axisMap,
   isOn,
+  motorSwitch,
   shape,
   shapeThrottle,
   STICKS,
@@ -17,6 +19,7 @@ import {
 import type { Device } from "../../settings/settings.ts";
 import { text } from "../../text/index.ts";
 import { check, choice, h, round, row, signs, slider } from "../dom.ts";
+import { icon } from "../icons.ts";
 import type { Menu } from "../menu.ts";
 import { sticksPicture } from "../sticks.ts";
 import { keyName } from "./help.ts";
@@ -27,6 +30,12 @@ const seen = () =>
   Devices.list()
     .map((p) => p.id)
     .join("|");
+/** Lamp of the radio: calibrated, not yet, or only the motor switch missing. */
+export function radioState(app: App, pad: PadState): "on" | "half" | "off" {
+  const p = app.devices.profile(pad);
+  if (!p.calibrated) return "off";
+  return app.bird.bird.radio.switch && !p.motor && !p.hold ? "half" : "on";
+}
 /** which folds are open: stays so while the page is drawn again */
 const open = new Set<string>();
 const fold = (name: string, ...kids: Node[]) =>
@@ -86,6 +95,14 @@ export function controlsPage(menu: Menu): Node[] {
       picture.root,
     ),
   ];
+  if (pad && app.bird.bird.radio.switch) {
+    const p = app.devices.profile(pad);
+    const lamp = h("i", { class: "lamp" });
+    live.push(() => (lamp.className = `lamp ${motorSwitch(p, readingOf(pad)()) ? "on" : ""}`));
+    const missing = radioState(app, pad) === "half";
+    const change = round("pen", text.change, () => calibrate(menu, pad, undefined, true), missing ? "call" : "");
+    out.splice(1, 0, row(text.motor, h("span", { class: "holder" }, icon("motorOn"), lamp), change));
+  }
   if (pad) out.push(...radio(menu, pad, live));
   out.push(fold(text.keys, ...keys(menu)));
   return out;
@@ -104,7 +121,7 @@ function radioRow(menu: Menu, pad: PadState | null): HTMLElement {
       blocked ? text.notSafe : text.noRadio,
     );
   }
-  const good = menu.app.devices.profile(pad).calibrated;
+  const state = radioState(menu.app, pad);
   const { profiles } = menu.app.settings;
   return row(
     text.radio,
@@ -112,10 +129,10 @@ function radioRow(menu: Menu, pad: PadState | null): HTMLElement {
       "span",
       { class: "holder" },
       round("radio", text.calibrate, () => calibrate(menu, pad)),
-      h("i", { class: `lamp ${good ? "on" : "off"}` }),
+      h("i", { class: `lamp ${state}` }),
     ),
     pad.id.replace(/\s*\(.*$/, ""),
-    round("sticks", text.calibrate, () => calibrate(menu, pad), good ? "" : "call"),
+    round("sticks", text.calibrate, () => calibrate(menu, pad), state === "off" ? "call" : ""),
     pad.id in profiles &&
       round("bin", text.remove, () => {
         menu.app.settings.profiles = Object.fromEntries(Object.entries(profiles).filter(([k]) => k !== pad.id));
@@ -313,11 +330,12 @@ function radio(menu: Menu, pad: PadState, live: (() => void)[]): Node[] {
 }
 
 /** The pilot moves the sticks as the picture shows; every step ends by itself. */
-export function calibrate(menu: Menu, pad: PadState, then = () => menu.show()): void {
+export function calibrate(menu: Menu, pad: PadState, then = () => menu.show(), switchOnly = false): void {
   menu.leave();
   const { app } = menu;
   const raw = readingOf(pad);
-  let c = new Calibrator(app.devices.profile(pad));
+  const motor = switchOnly ? "only" : app.bird.bird.radio.switch ? "too" : null;
+  let c = new Calibrator(app.devices.profile(pad), motor);
   app.devices.listening = true;
   const picture = sticksPicture(app.settings.mode);
   const say = h("p", { class: "move", role: "status" });
@@ -341,7 +359,7 @@ export function calibrate(menu: Menu, pad: PadState, then = () => menu.show()): 
       if (c.waiting && step !== "done") picture.seen();
       else picture.show(step);
       say.textContent = c.silent > 8 ? text.usb : c.waiting && step !== "done" ? "" : text.moves[step];
-      skip.hidden = step !== "yaw";
+      skip.hidden = step !== "yaw" && step !== "motor";
     }
     if (c.step !== "done") return;
     if (!end) {
@@ -351,7 +369,7 @@ export function calibrate(menu: Menu, pad: PadState, then = () => menu.show()): 
     if ((end += dt) > 1.2) then();
   };
   const restart = () => {
-    c = new Calibrator(app.devices.profile(pad));
+    c = new Calibrator(app.devices.profile(pad), motor);
     end = 0;
   };
   menu.body.replaceChildren(

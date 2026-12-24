@@ -1,13 +1,17 @@
 /** Pilots made of code: one who can fly, for tests, and a beginner who is late and does too much. */
-import type { Command } from "../model/radio.ts";
+import { stickAt, type Command } from "../model/radio.ts";
 import { clamp } from "../model/math.ts";
 import type { Session } from "./session.ts";
 
 export interface Wish {
   /** degrees: bank to fly, nose to hold */
   bank: number;
-  pitch: number;
+  /** null: the nose stick is left alone */
+  pitch: number | null;
+  /** the motor's, not the stick's */
   throttle: number;
+  /** motor switch off */
+  off?: boolean;
   /** height to hold: the pilot finds the throttle that does it */
   height?: number;
   /** turn and nose stick let go */
@@ -88,14 +92,15 @@ export class Pilot {
       const q = this.seen[0];
       const k = this.skill;
       const t = s.bird.throws;
-      const nose = k.nose * (wish.pitch - q.pitch) - k.noseRate * q.pitching;
+      const nose = wish.pitch === null ? 0 : k.nose * (wish.pitch - q.pitch) - k.noseRate * q.pitching;
       this.hands = {
         roll: clamp((k.turn * (wish.bank - q.bank) - k.turnRate * q.rolling - k.against * q.bank) / t.roll, -1, 1),
         pitch: clamp(nose / t.nose, -1, 1),
         yaw: 0,
-        throttle: this.throttle,
+        throttle: stickAt(s.bird, this.throttle),
       };
     }
+    s.run = !wish.off;
     return wish.free ? { ...this.hands, roll: 0, pitch: 0 } : this.hands;
   }
 }

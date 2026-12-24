@@ -29,22 +29,32 @@ export function sticksPicture(mode: Mode) {
       trails[i],
       knobs[i],
     );
-  const drawing = svg("svg", { viewBox: "0 0 210 100", class: "gimbals" }, gimbal(0), gimbal(1));
+  const lever = svg("circle", { r: 11, class: "knob" });
+  const toggle = svg(
+    "g",
+    { transform: "translate(105 50)", visibility: "hidden" },
+    svg("rect", { x: -17, y: -40, width: 34, height: 80, rx: 17, class: "gimbal" }),
+    svg("path", { d: "M36-22V20M28 11l8 9 8-9", class: "trail" }),
+    lever,
+  );
+  const both = svg("g", {}, gimbal(0), gimbal(1));
+  const drawing = svg("svg", { viewBox: "0 0 210 100", class: "gimbals" }, both, toggle);
   const tick = h("span", { class: "seen", hidden: true }, icon("tick"));
   const root = h("div", { class: "sticks-picture", "aria-hidden": "true" }, drawing, tick);
   const [side, , down] = place("throttle");
   const low: [number, number] = [0, -down * REACH];
   const rest = (i: number, throttle = true): [number, number] => (i === side && throttle ? low : [0, 0]);
-  const put = (i: number, frames: [number, number][], once = false) => {
-    knobs[i].getAnimations().forEach((a) => a.cancel());
+  const move = (knob: SVGElement, frames: [number, number][]) => {
+    knob.getAnimations().forEach((a) => a.cancel());
     const at = ([x, y]: [number, number]) => `translate(${x}px, ${y}px)`;
-    knobs[i].style.transform = at(frames[frames.length - 1]);
-    if (frames.length > 1 && !once)
-      knobs[i].animate(
+    knob.style.transform = at(frames[frames.length - 1]);
+    if (frames.length > 1)
+      knob.animate(
         frames.map((f) => ({ transform: at(f), easing: "ease-in-out" })),
         { duration: LOOP, iterations: Infinity },
       );
   };
+  const put = (i: number, frames: [number, number][]) => move(knobs[i], frames);
   /** An arrow from one place to another. */
   const arrow = (i: number, [x0, y0]: [number, number], [x1, y1]: [number, number]) => {
     const [dx, dy] = [Math.sign(x1 - x0), Math.sign(y1 - y0)];
@@ -65,7 +75,17 @@ export function sticksPicture(mode: Mode) {
     root,
     show(step: Step): void {
       clear();
-      if (step === "ends") {
+      toggle.setAttribute("visibility", step === "motor" ? "visible" : "hidden");
+      both.setAttribute("visibility", step === "motor" ? "hidden" : "visible");
+      if (step === "motor") {
+        move(lever, [
+          [0, -23],
+          [0, -23],
+          [0, 23],
+          [0, 23],
+        ]);
+      } else if (step === "top") one("throttle", low, [0, -low[1]]);
+      else if (step === "ends") {
         const r = REACH;
         const round: [number, number][] = [
           [-r, -r],

@@ -14,22 +14,42 @@ export interface Mixed {
   right: number;
   left: number;
   throttle: number;
+  /** the radio raises the tail itself when the left stick goes down */
+  lifts?: boolean;
 }
 
 export const RADIO_DELAY = 0.04;
 
+/** Motor, 0 to 1, for the left stick, and the other way round. */
+export function motorAt(bird: Bird, stick: number): number {
+  const c = bird.radio.throttle;
+  const at = clamp(stick, 0, 1) * (c.length - 1);
+  const i = Math.min(Math.floor(at), c.length - 2);
+  return c[i] + (c[i + 1] - c[i]) * (at - i);
+}
+export function stickAt(bird: Bird, motor: number): number {
+  const c = bird.radio.throttle;
+  if (motor <= c[0]) return 0;
+  const i = c.findIndex((v) => v >= motor);
+  return i < 0 ? 1 : (i - 1 + (motor - c[i - 1]) / (c[i] - c[i - 1])) / (c.length - 1);
+}
+/** Degrees both halves rise with the left stick in its lower half. */
+const liftAt = (bird: Bird, stick: number) => bird.radio.lift * clamp(1 - 2 * stick, 0, 1);
+
 /** Tail angles, degrees, for the sticks: both halves for the nose, opposite ways for the turn. */
 export function mixTail(bird: Bird, c: Command): [number, number] {
   const t = bird.throws;
-  const nose = t.middle + c.pitch * t.nose;
+  const nose = t.middle + c.pitch * t.nose + liftAt(bird, c.throttle);
   const turn = clamp(c.roll + c.yaw, -1, 1) * t.roll;
   return [clamp(nose + turn, t.down, t.up), clamp(nose - turn, t.down, t.up)];
 }
 
-/** Tail angle of one half for a channel that was mixed in the radio: its end is both sticks full over. */
-export function channelToTail(bird: Bird, channel: number): number {
+/** Tail angles for channels that were mixed in the radio: their ends are both sticks full over. */
+export function channelsToTail(bird: Bird, m: Mixed): [number, number] {
   const t = bird.throws;
-  return clamp(t.middle + channel * (t.nose + t.roll), t.down, t.up);
+  const lift = m.lifts ? 0 : liftAt(bird, m.throttle);
+  const one = (channel: number) => clamp(t.middle + channel * (t.nose + t.roll) + lift, t.down, t.up);
+  return [one(m.right), one(m.left)];
 }
 
 /** Radio delay, then a servo that turns at its own speed and ignores very small changes. */

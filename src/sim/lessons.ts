@@ -15,9 +15,11 @@ export type Sign =
   | "turnLeft"
   | "away"
   | "home"
+  | "motorOn"
   | "motorOff"
   | "throttleUp"
   | "throttleDown"
+  | "throttleBack"
   | "land"
   | "flare"
   | "trim"
@@ -25,7 +27,8 @@ export type Sign =
   | "trimRight"
   | "handsOff"
   | "wind"
-  | "star";
+  | "star"
+  | "flag";
 export interface Goal {
   sign: Sign;
   value?: number;
@@ -33,7 +36,22 @@ export interface Goal {
 }
 /** Why a lesson was not passed. */
 export type Miss =
-  "crash" | "early" | "bank" | "slow" | "course" | "low" | "far" | "time" | "place" | "parts" | "behind" | "turn";
+  | "crash"
+  | "early"
+  | "bank"
+  | "slow"
+  | "course"
+  | "low"
+  | "far"
+  | "time"
+  | "place"
+  | "parts"
+  | "behind"
+  | "turn"
+  | "on"
+  | "cut"
+  | "stick"
+  | "chop";
 
 export interface Progress {
   done: "pass" | "fail" | null;
@@ -41,7 +59,18 @@ export interface Progress {
   miss?: Miss;
 }
 export type LessonId =
-  "launch" | "level" | "turn-right" | "turn-left" | "back" | "glide" | "land" | "trim" | "first" | "wind";
+  | "launch"
+  | "level"
+  | "slow"
+  | "land"
+  | "hop"
+  | "turn-right"
+  | "turn-left"
+  | "back"
+  | "trim"
+  | "dead"
+  | "first"
+  | "wind";
 export interface Lesson {
   id: LessonId;
   sign: Sign;
@@ -51,6 +80,8 @@ export interface Lesson {
   /** calm without it, whatever wind is set for free flight */
   wind?: Omit<WindSetup, "seed">;
   faults?: Faults;
+  /** the motor dies between these seconds */
+  dies?: [number, number];
   judge(): Judge;
 }
 export interface Judge {
@@ -68,6 +99,19 @@ const LEVEL = 0.78;
 const flat = (n: Sample) => Math.hypot(n.p[0], n.p[1]);
 const ended = (s: Session): Progress | null =>
   s.ending === null ? null : fail(s.ending === "landed" ? "early" : "crash");
+/** The left stick is at the bottom: slow beat. */
+const low = (n: Sample) => n.command.throttle < 0.05;
+/** Down in the grass: first the motor switch, then it counts. Null: still flying. */
+function grounded(s: Session, pass: () => Progress): Progress | null {
+  const on = s.run && s.bird.radio.switch;
+  if (s.ending === "landed") {
+    const p = pass();
+    return on && p.done === "pass" ? fail("on") : p;
+  }
+  if (s.ending !== null) return fail("crash");
+  if (!s.touch) return null;
+  return on ? go("motorOff") : { done: null };
+}
 
 /** Counts seconds during which something holds; starts again when it does not. */
 class Hold {
@@ -92,13 +136,9 @@ function pattern(s: Session, height: number): Wish {
   return steer(s, headingTo(s, goal[0], goal[1]), height, LEVEL);
 }
 
-/** Comes down on a heading and flares over the grass. */
+/** Comes down on a heading as on the field: left stick to the bottom and wait, wings level, then the switch. */
 function down(s: Session, heading: number): Wish {
-  const f = s.flight;
-  const z = f.p[2];
-  const w = steer(s, heading, 1, 0.3);
-  if (z > 2.6) return { bank: w.bank, pitch: 11, throttle: clamp(0.5 - 0.2 * (f.v[2] + 1.4), 0, 0.9) };
-  return { bank: 0, pitch: 28, throttle: z > 1.6 ? 0.55 : 0 };
+  return { bank: steer(s, heading, 1, 0).bank, pitch: null, throttle: 0, off: s.touch !== null };
 }
 
 export const LESSONS: Lesson[] = [
@@ -144,6 +184,89 @@ export const LESSONS: Lesson[] = [
       };
     },
   },
+  {
+    id: "slow",
+    sign: "throttleDown",
+    aids: true,
+    start: { ahead: 45, right: -50, height: 28, heading: 90 },
+    judge: () => {
+      const hold = new Hold();
+      let done = false;
+      return {
+        look(s, n) {
+          const e = ended(s);
+          if (e) return e;
+          if (!n.run) return fail("cut");
+          if (n.p[2] < 6) return fail("low");
+          if (n.t > 45) return fail("time");
+          if (!done) {
+            const t = hold.time(low(n) && Math.abs(n.bank) < 30, n.t);
+            if (t >= 5) done = true;
+            if (low(n) && Math.abs(n.bank) >= 30) return go("level");
+            return go("throttleDown", 5 - t, "s");
+          }
+          if (n.climb > 0.3 && n.command.throttle > 0.3) return PASS;
+          return go("throttleUp");
+        },
+        show: (s) => {
+          const { bank } = steer(s, 90, 40, 1);
+          if (s.flight.t < 1) return steer(s, 90, 28, LEVEL);
+          return done ? { bank, pitch: 16, throttle: 1 } : { bank, pitch: null, throttle: 0 };
+        },
+      };
+    },
+  },
+  {
+    id: "land",
+    sign: "land",
+    aids: true,
+    start: { ahead: 25, right: -60, height: 12, heading: 90 },
+    judge: () => ({
+      look(s, n) {
+        const e = grounded(s, () => (s.distance <= 45 ? PASS : fail("place")));
+        if (e) return e;
+        if (!n.run) return fail("cut");
+        if (n.t > 60) return fail("time");
+        return low(n) ? go("land", 45, "m") : go("throttleDown");
+      },
+      show: (s) => down(s, 90),
+    }),
+  },
+  {
+    id: "hop",
+    sign: "star",
+    aids: true,
+    judge: () => {
+      // up, straight for two seconds, down: straight out of the climb the slow beat rears it up
+      const hold = new Hold();
+      let up = false;
+      let level = false;
+      return {
+        look(s, n) {
+          const e = grounded(s, () => (level ? PASS : fail("early")));
+          if (e) return e;
+          if (!n.run) return fail("cut");
+          if (Math.abs(n.bank) > 45) return fail("bank");
+          if (n.t > 25) return fail("time");
+          if (n.p[2] > 5) up = true;
+          if (!up) return go("up", 5, "m");
+          if (!level) {
+            if (low(n)) return fail("chop");
+            const t = hold.time(n.command.throttle < 0.9, n.t);
+            if (t < 2) return t ? go("level", 2 - t, "s") : go("throttleBack");
+            level = true;
+          }
+          return low(n) ? go("land") : go("throttleDown");
+        },
+        show: (s) => {
+          if (level) return down(s, 0);
+          return up
+            ? { ...steer(s, 0, 7, LEVEL), height: undefined }
+            : { ...steer(s, 0, 20, 1), throttle: 1, pitch: 18 };
+        },
+      };
+    },
+  },
   turn("right", 1),
   turn("left", -1),
   {
@@ -171,58 +294,6 @@ export const LESSONS: Lesson[] = [
         },
       };
     },
-  },
-  {
-    id: "glide",
-    sign: "motorOff",
-    aids: true,
-    start: { ahead: 45, right: -50, height: 30, heading: 90 },
-    judge: () => {
-      const hold = new Hold();
-      let done = false;
-      return {
-        look(s, n) {
-          const e = ended(s);
-          if (e) return e;
-          if (n.p[2] < 6) return fail("low");
-          if (n.t > 45) return fail("time");
-          if (!done) {
-            const off = n.command.throttle < 0.05;
-            const t = hold.time(off && Math.abs(n.bank) < 30, n.t);
-            if (t >= 3) done = true;
-            if (off && Math.abs(n.bank) >= 30) return go("level");
-            return go(off ? "motorOff" : "throttleDown", 3 - t, "s");
-          }
-          if (n.climb > 0.3 && n.command.throttle > 0.3) return PASS;
-          return go("throttleUp");
-        },
-        show: (s) => {
-          const t = s.flight.t;
-          const w = steer(s, 90, 40, 1);
-          if (t > 1.5 && t < 5.2) return { bank: w.bank, pitch: t < 3 ? 2 : 6, throttle: 0 };
-          return t < 1.5 ? steer(s, 90, 30, LEVEL) : { ...w, throttle: 1, pitch: 18 };
-        },
-      };
-    },
-  },
-  {
-    id: "land",
-    sign: "land",
-    aids: true,
-    start: { ahead: 25, right: -60, height: 12, heading: 90 },
-    judge: () => ({
-      look(s, n) {
-        if (s.ending === "landed") {
-          const d = s.distance;
-          return d <= 45 ? PASS : fail("place");
-        }
-        const e = ended(s);
-        if (e) return e;
-        if (n.t > 60) return fail("time");
-        return n.p[2] > 3 ? go("land", 45, "m") : go("flare");
-      },
-      show: (s) => down(s, 90),
-    }),
   },
   {
     id: "trim",
@@ -276,11 +347,40 @@ export const LESSONS: Lesson[] = [
     },
   },
   {
+    id: "dead",
+    sign: "motorOff",
+    aids: true,
+    start: { ahead: 40, right: -45, height: 20, heading: 90 },
+    dies: [1.5, 5],
+    judge: () => {
+      let held = 0;
+      let all = 0;
+      return {
+        look(s, n) {
+          if (!s.dead) return ended(s) ?? go("level");
+          const since = n.t - s.setup.dies!;
+          const right = low(n) && n.command.pitch > 0.9;
+          // the time to notice and to move is free
+          if (since > 1.5) {
+            all++;
+            if (right) held++;
+          }
+          // it lands hard: what counts is the stick and the wings, not what cracks
+          if (s.touch) return Math.abs(s.touch.bank) > 45 ? fail("bank") : held > 0.8 * all ? PASS : fail("stick");
+          if (s.ending) return fail("crash");
+          if (since < 0.7) return { done: null };
+          return right ? go("level") : go(low(n) ? "flare" : "throttleDown");
+        },
+        show: (s) => (s.dead ? { bank: 0, pitch: 90, throttle: 0 } : steer(s, 90, 20, LEVEL)),
+      };
+    },
+  },
+  {
     id: "first",
-    sign: "star",
+    sign: "flag",
     aids: false,
     judge: () => {
-      const did = { climb: false, right: false, left: false, glide: false };
+      const did = { climb: false, right: false, left: false, slow: false };
       const hold = new Hold();
       let turned = 0;
       let landing = 0;
@@ -289,13 +389,10 @@ export const LESSONS: Lesson[] = [
       let old: number | null = null;
       return {
         look(s, n) {
-          if (s.ending === "landed") {
-            const all = Object.values(did).every(Boolean);
-            if (!all) return fail("parts");
-            return s.distance <= 60 ? PASS : fail("place");
-          }
-          const e = ended(s);
+          const all = Object.values(did).every(Boolean);
+          const e = grounded(s, () => (!all ? fail("parts") : s.distance <= 60 ? PASS : fail("place")));
           if (e) return e;
+          if (!n.run) return fail("cut");
           if (n.t > 150) return fail("time");
           if (n.p[2] > 15) did.climb = true;
           if (old !== null) turned += turnTo(old, n.heading);
@@ -309,19 +406,17 @@ export const LESSONS: Lesson[] = [
           if (turned - least > 150) did.right = true;
           if (most - turned > 150) did.left = true;
           if (!did.right || !did.left) return go(did.right ? "turnLeft" : "turnRight");
-          const off = n.command.throttle < 0.05 && n.p[2] > 12;
-          if (hold.time(off, n.t) >= 2) did.glide = true;
-          return did.glide
-            ? go("land", 60, "m")
-            : go(n.p[2] > 12 ? "motorOff" : "up", n.p[2] > 12 ? 2 : 12, n.p[2] > 12 ? "s" : "m");
+          if (hold.time(low(n) && n.p[2] > 10, n.t) >= 3) did.slow = true;
+          if (did.slow) return go("land", 60, "m");
+          return n.p[2] > 10 ? go("throttleDown", 3, "s") : go("up", 12, "m");
         },
         show(s) {
           if (!did.right || !did.left) return pattern(s, 20);
-          if (!did.glide) return { bank: 0, pitch: 5, throttle: 0 };
+          if (!did.slow) return { bank: 0, pitch: null, throttle: 0 };
           // down across the field, in front of the pilot
           const p = s.flight.p;
-          const h = s.flight.angles()[2];
-          if (!landing && p[2] < 10 && Math.abs(p[1]) > 25 && -h * p[1] > 60 * Math.abs(p[1]))
+          const [, bank, h] = s.flight.angles();
+          if (!landing && Math.abs(bank) < 12 && p[2] < 10 && Math.abs(p[1]) > 25 && -h * p[1] > 60 * Math.abs(p[1]))
             landing = p[1] > 0 ? -1 : 1;
           return landing ? down(s, headingTo(s, 28, 25 * landing)) : pattern(s, 8);
         },

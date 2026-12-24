@@ -4,7 +4,7 @@ import { text } from "../text/index.ts";
 import { h, round } from "./dom.ts";
 import type { Icon } from "./icons.ts";
 import { birdPage } from "./pages/bird.ts";
-import { calibrate, controlsPage } from "./pages/controls.ts";
+import { calibrate, controlsPage, radioState } from "./pages/controls.ts";
 import { fieldPage } from "./pages/field.ts";
 import { helpPage } from "./pages/help.ts";
 import { lessonsPage } from "./pages/lessons.ts";
@@ -53,7 +53,8 @@ export class Menu {
   radio(): void {
     this.toggle("controls");
     const { pad } = this.app.devices;
-    if (this.open && pad && !this.app.devices.profile(pad).calibrated) calibrate(this, pad, () => this.close());
+    const state = this.open && pad && radioState(this.app, pad);
+    if (state === "off" || state === "half") calibrate(this, pad!, () => this.close(), state === "half");
   }
   close(): void {
     this.leave();

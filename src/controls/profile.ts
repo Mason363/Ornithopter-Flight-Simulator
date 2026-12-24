@@ -55,7 +55,11 @@ export const ACTIONS: Action[] = [
 ];
 
 /** A button, or a switch that the controller sends as an axis. */
-export type Switch = { button: number } | { axis: number; above: number };
+export type Switch =
+  /** `released`: on while it is not pressed */
+  | { button: number; released?: boolean }
+  /** `low`: on below the limit; without it, as first written: on is the side away from 0 */
+  | { axis: number; above: number; low?: boolean };
 
 export interface Profile {
   name: string;
@@ -67,6 +71,12 @@ export interface Profile {
   /** only when the radio mixes: channel of the right and the left tail half, high is rear edge up */
   tail?: { right: AxisMap; left: AxisMap };
   switches: Partial<Record<Action, Switch>>;
+  /** the switch that lets the motor run */
+  motor?: Switch;
+  /** the radio stops the motor itself: its throttle channel then falls below the stick's lowest */
+  hold?: boolean;
+  /** the radio raises the tail itself when the left stick goes down */
+  lifts?: boolean;
   calibrated: boolean;
 }
 
@@ -92,9 +102,20 @@ export function shapeThrottle(m: AxisMap, value: number | undefined): number {
 
 export function isOn(s: Switch | undefined, raw: Raw): boolean {
   if (!s) return false;
-  if ("button" in s) return (raw.buttons[s.button] ?? 0) > 0.5;
+  if ("button" in s) return (raw.buttons[s.button] ?? 0) > 0.5 !== !!s.released;
   const v = raw.axes[s.axis] ?? 0;
+  if (s.low !== undefined) return s.low ? v < s.above : v > s.above;
   return s.above >= 0 ? v > s.above : v < s.above;
+}
+
+/** Does the motor switch let the motor run? Null: there is no such switch. */
+export function motorSwitch(p: Profile, raw: Raw): boolean | null {
+  if (p.motor) return isOn(p.motor, raw);
+  const t = p.sticks.throttle;
+  if (!p.hold || !t) return null;
+  const v = raw.axes[t.axis] ?? 0;
+  const below = (t.reverse ? v - t.max : t.min - v) / (t.max - t.min);
+  return below < 0.08;
 }
 
 /** Sticks of a controller. A springing throttle moves `held` by the time that passed. */
@@ -108,7 +129,7 @@ export function readProfile(p: Profile, raw: Raw, held: number, dt: number): { i
   if (p.mixing === "radio" && p.tail) {
     const right = shape(p.tail.right, raw.axes[p.tail.right.axis]);
     const left = shape(p.tail.left, raw.axes[p.tail.left.axis]);
-    return { input: { mixed: { right, left, throttle } }, throttle };
+    return { input: { mixed: { right, left, throttle, lifts: p.lifts } }, throttle };
   }
   const stick = (k: "roll" | "pitch" | "yaw") => {
     const m = p.sticks[k];

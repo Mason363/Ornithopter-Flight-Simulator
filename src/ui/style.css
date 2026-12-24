@@ -140,6 +140,10 @@ input {
   background: #35c759;
   box-shadow: 0 0 0 2px #0008;
 }
+.lamp.half {
+  background: #ffb020;
+  box-shadow: 0 0 0 2px #0008;
+}
 .lamp.off {
   background: #ff3b30;
   box-shadow: 0 0 0 2px #0008;
@@ -191,6 +195,9 @@ input {
   font-size: 21px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.pill kbd {
+  font-size: 17px;
 }
 .pill .icon {
   width: 28px;

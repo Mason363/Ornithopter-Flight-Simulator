@@ -30,6 +30,7 @@ function fly(lesson: Lesson, skill: Skill, set = "middle", seed = 1): { result: 
     conditions: conditions(bird, set, 1, lesson.faults),
     start: lesson.start,
     wind: lesson.wind && { ...lesson.wind, seed },
+    dies: lesson.dies?.[0],
   });
   if (!lesson.start) thrown(s);
   const judge = lesson.judge();
@@ -99,24 +100,66 @@ describe("wind", () => {
   });
 });
 
+describe("coming down", () => {
+  /** From 25 m, wings held level, the left stick at the bottom after a second. */
+  const down = (set: string, change: (s: Session) => void = () => undefined, pitch = 0) => {
+    const s = new Session(bird, setup(set, { start: { ahead: 0, right: 0, height: 25, heading: 0 } }));
+    while (!s.touch && s.flight.t < 40) {
+      const late = s.flight.t > 1;
+      if (late) change(s);
+      const roll = Math.max(-1, Math.min(1, -s.flight.angles()[1] / 50));
+      s.input({ command: { ...REST, roll, pitch: late ? pitch : 0, throttle: late ? 0 : 0.66 } });
+      s.step();
+    }
+    return s;
+  };
+  it("on the slow beat is soft in every set", () => {
+    for (const set of Object.keys(bird.sets)) {
+      const s = down(set);
+      expect(s.touch!.hit).toBeLessThan(bird.breaks);
+      expect(s.touch!.sink).toBeLessThan(4.5);
+    }
+  });
+  it("without the motor is faster", () => {
+    const cut = down("middle", (s) => (s.run = false));
+    expect(cut.touch!.sink).toBeGreaterThan(1.5 * down("middle").touch!.sink);
+  });
+  it("a lost signal stops the motor after its time and raises the tail", () => {
+    const s = down("middle", (s) => (s.lost = true));
+    expect(s.servos.throttle).toBe(0);
+    expect(s.servos.angle[0]).toBeCloseTo(bird.radio.lost.tail, 0);
+  });
+  it("on the grass counts only with the motor off", () => {
+    const land = LESSONS.find((l) => l.id === "land")!;
+    const show = land.judge().show;
+    const careless: Lesson = { ...land, judge: () => ({ ...land.judge(), show: (s) => ({ ...show(s), off: false }) }) };
+    expect(fly(careless, STEADY).result).toEqual({ done: "fail", miss: "on" });
+  });
+});
+
 describe("after a flight", () => {
-  const crash = (command: typeof FULL) => {
+  const crash = (command: typeof FULL, trim = 0) => {
     const s = new Session(bird, setup("middle", { start: { ahead: 40, right: 0, height: 25, heading: 90 } }));
+    s.trim.pitch = trim;
     s.input({ command });
     for (let i = 0; i < 20 / STEP && s.phase !== "down"; i++) s.step();
     return s;
   };
   it("says what to do better: the dive, the bank, the missing throttle", () => {
-    expect(report(crash({ ...REST, pitch: -1 }))?.tip).toBe("push");
+    expect(report(crash({ ...FULL, pitch: -1 }, -10))?.tip).toBe("push");
     expect(report(crash({ ...FULL, roll: 1 }))?.tip).toBe("bank");
     const weak = new Session(bird, setup("middle"));
     weak.input({ command: { ...REST, throttle: 0.3 } });
     weak.launch();
     for (let i = 0; i < 20 / STEP && weak.phase !== "down"; i++) weak.step();
     expect(report(weak)?.tip).toBe("throttleFirst");
+    const cut = new Session(bird, setup("middle", { start: { ahead: 40, right: 0, height: 25, heading: 90 } }));
+    cut.run = false;
+    while (cut.phase !== "down") cut.step();
+    expect(report(cut)?.tip).toBe("cut");
   });
   it("names the part that hit first and only what hit too fast", () => {
-    const s = crash({ ...REST, pitch: -1 });
+    const s = crash({ ...FULL, pitch: -1 }, -10);
     const r = report(s)!;
     expect(r.ending).toBe("broken");
     expect(r.broken[0]).toBe(s.touch!.part);

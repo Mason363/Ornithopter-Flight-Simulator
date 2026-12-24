@@ -2,7 +2,7 @@
 import type { Bird } from "../model/bird.ts";
 import { Flight, STEP, type Touch, type Vec } from "../model/flight.ts";
 import { attitude, clamp } from "../model/math.ts";
-import { channelToTail, mixTail, Servos, type Command, type Mixed } from "../model/radio.ts";
+import { channelsToTail, mixTail, motorAt, Servos, type Command, type Mixed } from "../model/radio.ts";
 import { Weather, type WindSetup } from "../model/wind.ts";
 import { flightSetup, type Conditions } from "./conditions.ts";
 
@@ -25,6 +25,8 @@ export interface SessionSetup {
   soc?: number;
   /** none: from the hand */
   start?: AirStart;
+  /** the motor dies at this second of the flight */
+  dies?: number;
   /** is this place in or behind trees? */
   trees?: (x: number, y: number, z: number) => boolean;
 }
@@ -39,6 +41,8 @@ export interface Sample {
   bank: number;
   heading: number;
   command: Command;
+  /** motor switch */
+  run: boolean;
   soc: number;
 }
 
@@ -67,9 +71,15 @@ export class Session {
   /** trim added by the simulator, degrees: turn, nose */
   readonly trim = { roll: 0, pitch: 0 };
   command: Command = { ...REST };
+  /** the motor switch: off stops the motor at any stick */
+  run = true;
+  /** the radio is not heard any more */
+  lost = false;
   /** volts at the motor at full throttle, as a share of the pack's */
   private readonly end: number;
   private mixed: Mixed | null = null;
+  private silent = 0;
+  private heard: { tail: [number, number]; motor: number } = { tail: [0, 0], motor: 0 };
   private owed = 0;
   private sampled = -1;
   private clock = 0;
@@ -101,7 +111,14 @@ export class Session {
       for (const k of [0, 1] as const) this.flight.v[k] += w[k];
       this.phase = "air";
     } else {
-      this.flight.start({ speed: 0, pitch: l.pitch, height: HAND[2], place: [HAND[0], HAND[1]], rate: 0 });
+      this.flight.start({
+        speed: 0,
+        pitch: l.pitch,
+        height: HAND[2],
+        place: [HAND[0], HAND[1]],
+        rate: 0,
+        crank: Math.PI,
+      });
       this.hold();
     }
   }
@@ -138,11 +155,19 @@ export class Session {
     const f = this.flight;
     const t = this.bird.throws;
     let tail: [number, number];
-    if (this.mixed) tail = [channelToTail(this.bird, this.mixed.right), channelToTail(this.bird, this.mixed.left)];
+    let motor = this.run && !this.dead ? motorAt(this.bird, this.command.throttle) : 0;
+    if (this.mixed) tail = channelsToTail(this.bird, this.mixed);
     else tail = mixTail(this.bird, this.command);
-    const right = clamp(tail[0] + this.trim.pitch + this.trim.roll, t.down, t.up);
-    const left = clamp(tail[1] + this.trim.pitch - this.trim.roll, t.down, t.up);
-    this.servos.step(STEP, right, left, clamp(this.command.throttle, 0, 1));
+    tail = [tail[0] + this.trim.pitch + this.trim.roll, tail[1] + this.trim.pitch - this.trim.roll];
+    // the receiver holds the last sticks for a while, then goes to its own place
+    this.silent = this.lost ? this.silent + STEP : 0;
+    if (this.lost) {
+      const { after, tail: held } = this.bird.radio.lost;
+      const old = this.heard;
+      [tail, motor] = this.silent > after ? [[held, held], 0] : [old.tail, old.motor];
+    }
+    this.heard = { tail, motor };
+    this.servos.step(STEP, clamp(tail[0], t.down, t.up), clamp(tail[1], t.down, t.up), motor);
     const wind = this.weather.around(f.p, f.R, 0.4 * this.bird.span, this.bird.tail.x, this.clock);
     f.step(STEP, this.servos.angle[0], this.servos.angle[1], this.servos.throttle * this.end, wind);
     this.clock += STEP;
@@ -153,6 +178,11 @@ export class Session {
     this.airTime = f.t;
     if (f.t - this.sampled >= 0.05 || this.sampled < 0) this.sample();
     this.judge();
+  }
+
+  /** The motor itself stands still for good. */
+  get dead(): boolean {
+    return this.phase !== "hand" && this.setup.dies !== undefined && this.flight.t >= this.setup.dies;
   }
 
   private hold(): void {
@@ -185,6 +215,7 @@ export class Session {
       bank: f.upsideDown ? 180 : bank,
       heading,
       command: { ...this.command },
+      run: this.run,
       soc: f.soc,
     });
     // an hour at most

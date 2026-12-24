@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { readBird } from "../src/model/bird.ts";
 import { Flight, G, STEP } from "../src/model/flight.ts";
-import { Servos, mixTail } from "../src/model/radio.ts";
+import { channelsToTail, mixTail, motorAt, Servos, stickAt } from "../src/model/radio.ts";
+import { REST } from "../src/sim/session.ts";
 import { Weather } from "../src/model/wind.ts";
 import { scaleBird } from "../tools/bird/scale.ts";
 
@@ -119,14 +120,32 @@ describe("flight model", () => {
 
 describe("radio and servos", () => {
   it("mix nose and turn: stick right lifts the right half", () => {
-    const [r, l] = mixTail(bird, { roll: 1, pitch: 0, yaw: 0, throttle: 0 });
+    const [r, l] = mixTail(bird, { roll: 1, pitch: 0, yaw: 0, throttle: 0.5 });
     const t = bird.throws;
     expect(r).toBeCloseTo(Math.min(t.up, t.middle + t.roll));
     expect(l).toBeCloseTo(t.middle - t.roll);
     const { middle, nose, up } = bird.throws;
-    expect(mixTail(bird, { roll: 0, pitch: 1, yaw: 0, throttle: 0 })).toEqual([middle + nose, middle + nose]);
-    expect(mixTail(bird, { roll: 0, pitch: -1, yaw: 0, throttle: 0 })).toEqual([middle - nose, middle - nose]);
+    expect(mixTail(bird, { roll: 0, pitch: 1, yaw: 0, throttle: 0.5 })).toEqual([middle + nose, middle + nose]);
+    expect(mixTail(bird, { roll: 0, pitch: -1, yaw: 0, throttle: 1 })).toEqual([middle - nose, middle - nose]);
     expect(mixTail(bird, { roll: 1, pitch: 1, yaw: 0, throttle: 0 })[0]).toBe(up);
+  });
+  it("raise the tail with the left stick in its lower half", () => {
+    const { middle } = bird.throws;
+    const at = (throttle: number) => mixTail(bird, { ...REST, throttle })[0] - middle;
+    expect(at(0)).toBeCloseTo(bird.radio.lift);
+    expect(at(0.25)).toBeCloseTo(bird.radio.lift / 2);
+    expect(at(0.5)).toBe(0);
+    expect(at(1)).toBe(0);
+    // a radio that does it itself: not twice
+    const own = { right: 0.3, left: 0.3, throttle: 0 };
+    expect(channelsToTail(bird, own)[0] - channelsToTail(bird, { ...own, lifts: true })[0]).toBeGreaterThan(0);
+  });
+  it("never bring the motor to a stop with the stick", () => {
+    expect(motorAt(bird, 0)).toBe(bird.radio.throttle[0]);
+    expect(motorAt(bird, 1)).toBe(1);
+    expect(motorAt(bird, 0.125)).toBeCloseTo((bird.radio.throttle[0] + bird.radio.throttle[1]) / 2);
+    for (const m of [0.4, 0.6, 0.78, 1]) expect(motorAt(bird, stickAt(bird, m))).toBeCloseTo(m);
+    expect(stickAt(bird, 0.1)).toBe(0);
   });
   it("arrive late and no faster than the servo turns", () => {
     const s = new Servos(bird, 0.04);

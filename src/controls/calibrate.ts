@@ -1,11 +1,11 @@
 /**
  * Calibration: the pilot only moves the sticks, every step ends by itself.
  * The throttle is the stick that stays at an end when everything is let go. Also finds out whether the radio
- * already mixes the tail.
+ * already mixes the tail, raises it with the left stick, and stops the motor by itself.
  */
-import { axisMap, type AxisMap, type Profile, type Raw } from "./profile.ts";
+import { axisMap, type AxisMap, type Profile, type Raw, type Switch } from "./profile.ts";
 
-export type Step = "ends" | "rest" | "throttle" | "roll" | "pitch" | "yaw" | "done";
+export type Step = "motor" | "ends" | "rest" | "throttle" | "roll" | "pitch" | "yaw" | "top" | "done";
 
 /** Travel an axis must have to count as a stick, and to count as moved at all. */
 const TRAVEL = 0.4;
@@ -26,6 +26,54 @@ const SPRINGS = 2.5;
 /** A stick that springs back stands this near the middle of its travel. */
 const CENTRE = 0.07;
 
+/** A switch jumps, a stick glides: largest step against the whole way. */
+const JUMP = 0.3;
+/** Nothing more happens for this long, s: the switch is where it should be. */
+const SETTLED = 1;
+
+/** Finds the switch that is moved. Where it is left counts as on. */
+export class SwitchFinder {
+  found: Switch | null = null;
+  /** sticks are moving, no switch */
+  sticks = false;
+  private quiet = 0;
+  private last: number[] = [];
+  private ways: { all: number; jump: number; seen: number[] }[] = [];
+
+  feed(raw: Raw, dt: number): void {
+    const n = raw.axes.length;
+    const now = [...raw.axes, ...raw.buttons];
+    if (this.last.length !== now.length) {
+      this.last = now;
+      this.ways = now.map((v) => ({ all: 0, jump: 0, seen: [v] }));
+      return;
+    }
+    this.quiet += dt;
+    now.forEach((v, i) => {
+      const w = this.ways[i];
+      const by = Math.abs(v - this.last[i]);
+      w.all += by;
+      w.jump = Math.max(w.jump, by);
+      if (by < 0.05) return;
+      this.quiet = 0;
+      w.seen.push(v);
+    });
+    this.last = now;
+    const way = (w: { all: number }) => w.all;
+    this.sticks = this.ways.some((w, i) => i < n && w.all > 0.5 && w.jump < JUMP * w.all);
+    if (this.sticks || this.quiet < SETTLED) return;
+    const most = this.ways.reduce((a, b) => (way(b) > way(a) ? b : a), this.ways[0]);
+    if (!most || most.seen.length < 2 || most.jump < 0.2) return;
+    const i = this.ways.indexOf(most);
+    const here = now[i];
+    const other = most.seen.reduce((a, b) => (Math.abs(b - here) > Math.abs(a - here) ? b : a));
+    if (Math.abs(other - here) < 0.2) return;
+    const low = here < other;
+    this.found =
+      i < n ? { axis: i, above: (here + other) / 2, low } : { button: i - n, ...(low ? { released: true } : {}) };
+  }
+}
+
 interface Axis {
   min: number;
   max: number;
@@ -39,13 +87,20 @@ interface Axis {
 }
 
 export class Calibrator {
-  step: Step = "ends";
+  step: Step;
   /** the move was seen, now everything goes back */
   waiting = false;
   /** seconds since the start without any stick */
   silent = 0;
   private readonly old: Profile;
+  private readonly only: boolean;
+  private readonly switches = new SwitchFinder();
+  private motor: Switch | null = null;
+  /** the tail channels with the left stick all the way up */
+  private top: number[] | null = null;
   private axes: Axis[] = [];
+  /** readings while the sticks went round */
+  private round: number[][] = [];
   private rest: number[] = [];
   private since = 0;
   private springs = false;
@@ -53,20 +108,35 @@ export class Calibrator {
   private right: number[] = [];
   private back: number[] = [];
 
-  constructor(old: Profile) {
+  /** `motor`: also look for a motor switch, or for that only. */
+  constructor(old: Profile, motor: "too" | "only" | null = null) {
     this.old = old;
+    this.only = motor === "only";
+    this.step = motor ? "motor" : "ends";
   }
 
   /** Every reading, with the seconds since the last. */
   feed(raw: Raw, dt: number): void {
     if (this.step === "done") return;
     const a = raw.axes;
+    if (this.step === "motor") return this.findSwitch(raw, dt);
     if (this.axes.length !== a.length)
       this.axes = a.map((v) => ({ min: v, max: v, end: 0, times: 0, news: 0, still: 0, from: v }));
     a.forEach((v, i) => this.watch(this.axes[i], v, dt));
-    if (this.step === "ends") this.ends(dt);
-    else if (this.step === "rest") this.atRest(a);
+    if (this.step === "ends") {
+      if (this.round.length < 5000) this.round.push([...a]);
+      this.ends(dt);
+    } else if (this.step === "rest") this.atRest(a);
+    else if (this.step === "top") this.atTop(a);
     else this.moved(a, dt);
+  }
+
+  private findSwitch(raw: Raw, dt: number): void {
+    this.silent += dt;
+    this.switches.feed(raw, dt);
+    this.motor = this.switches.found;
+    // no such switch: the pilot simply starts with the sticks
+    if (this.motor || (this.switches.sticks && !this.only)) this.skip();
   }
 
   private watch(x: Axis, v: number, dt: number): void {
@@ -184,9 +254,47 @@ export class Calibrator {
 
   /** The next step; the pilot needs it only when there is no rudder. */
   skip(): void {
-    const next: Partial<Record<Step, Step>> = { throttle: "roll", roll: "pitch", pitch: "yaw", yaw: "done" };
+    const next: Partial<Record<Step, Step>> = {
+      throttle: "roll",
+      roll: "pitch",
+      pitch: "yaw",
+      yaw: "top",
+      top: "done",
+    };
+    if (this.step === "motor") {
+      this.silent = 0;
+      this.step = this.only ? "done" : "ends";
+      return;
+    }
     this.step = next[this.step] ?? this.step;
-    if (this.step === "yaw" && !this.left()) this.step = "done";
+    if (this.step === "yaw" && !this.left()) this.step = "top";
+    // only a radio that mixes may raise the tail by itself
+    if (this.step === "top" && !this.radioMixes) this.step = "done";
+  }
+  /** Throttle up, the rest let go: the tail's true middle, without what the low stick adds. */
+  private atTop(a: readonly number[]): void {
+    const t = this.found.throttle!;
+    if (this.waiting) {
+      const back = (i: number) =>
+        i === t.axis || Math.abs(a[i] - this.rest[i]) < 0.15 * (this.axes[i].max - this.axes[i].min);
+      this.waiting = !this.sticks().every(back);
+      return;
+    }
+    const share = (a[t.axis] - t.min) / (t.max - t.min);
+    if ((t.reverse ? 1 - share : share) < 0.9) return;
+    if (Math.min(...this.sticks().map((i) => this.axes[i].still)) < STILL) return;
+    this.top = [...a];
+    this.step = "done";
+  }
+  /** Ends of a tail channel without what the low stick adds: that hides the lower one and moves the upper. */
+  private bare(i: number): { min: number; max: number } {
+    const t = this.found.throttle!;
+    const lift = this.rest[i] - this.top![i];
+    const all = this.round.map((a) => {
+      const share = (a[t.axis] - t.min) / (t.max - t.min);
+      return a[i] - lift * Math.max(0, 1 - 2 * (t.reverse ? 1 - share : share));
+    });
+    return { min: Math.min(...all), max: Math.max(...all) };
   }
   /** Is there a stick that means nothing yet? */
   private left(): boolean {
@@ -214,6 +322,7 @@ export class Calibrator {
   }
 
   result(): Profile {
+    if (this.only) return { ...this.old, motor: this.motor ?? this.old.motor };
     const p: Profile = {
       ...this.old,
       mixing: "simulator",
@@ -222,6 +331,13 @@ export class Calibrator {
       calibrated: true,
     };
     delete p.tail;
+    delete p.hold;
+    delete p.lifts;
+    // the switch moved the throttle channel: the radio itself stops the motor
+    if (this.motor && "axis" in this.motor && this.motor.axis === this.found.throttle?.axis) {
+      delete p.motor;
+      p.hold = true;
+    } else if (this.motor) p.motor = this.motor;
     if (this.radioMixes) {
       const pair = this.right.flatMap((v, i) => (Math.abs(v) > 0.08 && this.back[i] ? [i] : []));
       // pulling lifts both halves; a turn to the right lifts the right half only
@@ -230,7 +346,16 @@ export class Calibrator {
       const left = pair.find((i) => !isRight(i));
       if (right !== undefined && left !== undefined) {
         p.mixing = "radio";
-        p.tail = { right: this.map(right, this.back[right] < 0, 0), left: this.map(left, this.back[left] < 0, 0) };
+        const mid = this.top ?? this.rest;
+        const half = (i: number) => ({ ...this.map(i, this.back[i] < 0, 0), mid: mid[i] });
+        p.tail = { right: half(right), left: half(left) };
+        const up = (i: number) =>
+          ((this.rest[i] - mid[i]) * Math.sign(this.back[i])) / (this.axes[i].max - this.axes[i].min);
+        if (up(right) > 0.03 && up(left) > 0.03) {
+          p.lifts = true;
+          Object.assign(p.tail.right, this.bare(right));
+          Object.assign(p.tail.left, this.bare(left));
+        }
         delete p.sticks.roll;
         delete p.sticks.pitch;
       }

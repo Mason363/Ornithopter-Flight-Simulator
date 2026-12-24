@@ -158,6 +158,17 @@ export interface Bird {
   servo: { speed: number; gap: number };
   /** tail halves, degrees, rear edge up is positive: sticks let go, the ends, what a full stick adds to each half */
   throws: { middle: number; up: number; down: number; nose: number; roll: number };
+  /** what the radio makes of the left stick and of a lost signal */
+  radio: {
+    /** motor over the stick's travel, 0 to 1, evenly spaced, straight in between */
+    throttle: number[];
+    /** degrees that both tail halves rise at the bottom of the stick, less up to its middle */
+    lift: number;
+    /** a switch stops the motor, the stick alone does not */
+    switch: boolean;
+    /** without a signal: motor off after this time, s, tail halves at this angle */
+    lost: { after: number; tail: number };
+  };
   /** the still wing stalls at this push, and how fast it must beat not to */
   stall: { cn: number; beat: number };
   /** what touches the ground first: [back, up] */
@@ -206,6 +217,7 @@ function complete(b: Loose): Loose {
     tail: { ...tail, side: tail.side ?? 0.02 },
     servo: { speed: 400, gap: 0.4, ...own("servo") },
     throws: { middle: 8, up: 35, down: -20, nose: 12, roll: 20, ...own("throws") },
+    radio: { throttle: [0, 1], lift: 0, switch: false, lost: { after: 2, tail: 8 }, ...own("radio") },
     stall: { cn: 1, beat: 1.5 / v, ...own("stall") },
     hull: {
       nose: [cg[0] - 0.22 * k, 0.05 * k],
@@ -267,9 +279,17 @@ export function birdProblems(data: unknown): string[] {
     "servo.speed",
     "servo.gap",
     "stall.cn",
+    "radio.lift",
+    "radio.lost.after",
+    "radio.lost.tail",
   ])
     need(k, number, "a number");
   for (const k of ["launch.speed", "launch.pitch", "launch.throttle", "launch.tail"]) need(k, number, "a number");
+  need(
+    "radio.throttle",
+    (v) => Array.isArray(v) && v.length > 1 && v.every((x, i) => number(x) && x >= 0 && x <= 1 && (!i || x > v[i - 1])),
+    "two or more rising numbers from 0 to 1",
+  );
   need("stall.beat", positive, "a number above 0");
   for (const k of ["cg", "wing_cg", "wing.hinge", "hull.nose", "hull.belly", "hull.fin"])
     need(k, numbers(2), "two numbers");
