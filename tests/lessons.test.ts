@@ -24,8 +24,12 @@ function thrown(s: Session, wait = 1.2): Session {
   return s;
 }
 
-function fly(lesson: Lesson, skill: Skill, set = "middle"): { result: Progress; session: Session } {
-  const s = new Session(bird, { conditions: conditions(bird, set, 1, lesson.faults), start: lesson.start });
+function fly(lesson: Lesson, skill: Skill, set = "middle", seed = 1): { result: Progress; session: Session } {
+  const s = new Session(bird, {
+    conditions: conditions(bird, set, 1, lesson.faults),
+    start: lesson.start,
+    wind: lesson.wind && { ...lesson.wind, seed },
+  });
   if (!lesson.start) thrown(s);
   const judge = lesson.judge();
   const pilot = new Pilot(skill);
@@ -73,6 +77,24 @@ describe("lessons", () => {
   it("are not passed by pushing the sticks from side to side", () => {
     const failed = LESSONS.filter((l) => fly(l, BEGINNER).result.done !== "pass");
     expect(failed.length).toBeGreaterThan(LESSONS.length / 2);
+  });
+});
+
+describe("wind", () => {
+  /** how many of ten winds a good pilot holds level in */
+  const held = (speed: number, gusts: number) => {
+    const level = LESSONS.find((l) => l.id === "level")!;
+    let n = 0;
+    for (let seed = 1; seed <= 10; seed++)
+      if (fly({ ...level, wind: { speed, from: 0, gusts } }, STEADY, "middle", seed).result.done === "pass") n++;
+    return n;
+  };
+  it("does no harm while it is steady; gusts do", () => {
+    expect(held(4, 0)).toBe(10);
+    expect(held(4, 0.3)).toBeLessThan(6);
+  });
+  it("comes last in the lessons, the others are calm", () => {
+    expect(LESSONS.filter((l) => l.wind)).toEqual([LESSONS[LESSONS.length - 1]]);
   });
 });
 

@@ -19,7 +19,8 @@ export interface Lesson {
   /** distance, height and speed shown? Not in lessons that test the eye */
   aids: boolean;
   start?: AirStart;
-  wind?: Partial<WindSetup>;
+  /** calm without it, whatever wind is set for free flight */
+  wind?: Omit<WindSetup, "seed">;
   faults?: Faults;
   judge(): Judge;
 }
@@ -306,6 +307,36 @@ export const LESSONS: Lesson[] = [
           if (!landing && p[2] < 10 && Math.abs(p[1]) > 25 && -h * p[1] > 60 * Math.abs(p[1]))
             landing = p[1] > 0 ? -1 : 1;
           return landing ? down(s, headingTo(s, 28, 25 * landing)) : pattern(s, 8);
+        },
+      };
+    },
+  },
+  {
+    id: "wind",
+    title: "Wind: 3 m/s with gusts",
+    goal: "40 s above 6 m, never behind you, never over 80 m away.",
+    how: "Wind alone only carries it away. The gusts are what tips it. Go from side to side with the nose into the wind, never turn away from it, stay high.",
+    aids: false,
+    start: { ahead: 35, right: -20, height: 20, heading: 50 },
+    wind: { speed: 3, from: 0, gusts: 0.3 },
+    judge: () => {
+      let way = 1;
+      return {
+        look(s, n) {
+          const e = ended(s);
+          if (e) return e;
+          if (n.p[2] < 6) return fail("Below 6 m. A gust can take that much: stay higher.");
+          if (n.p[0] > 0) return fail("Blown behind you. Nose into the wind sooner.");
+          if (flat(n) > 80) return fail("Over 80 m away. Less nose into the wind, let it come back.");
+          if (n.t >= 40) return pass("Held. The gusts, not you, decided most of that: first flights in calm air.");
+          return go(`${secs(40 - n.t)} more, nose into the wind`);
+        },
+        show(s) {
+          const [x, y] = s.flight.p;
+          if (y * way > 25) way = -way;
+          // further out it lets the wind bring it back
+          const across = clamp(62 + (-x - 40) * 0.8, 35, 85);
+          return steer(s, way * across, 22, LEVEL);
         },
       };
     },

@@ -318,7 +318,11 @@ export class Menu {
           (v) => wind("gusts", v / 100),
         ),
       ),
-      h("p", null, "Wind counts from the next start."),
+      h(
+        "p",
+        null,
+        "Counts from the next start, in free flight. Lessons bring their own. Gusts: 20 % over open grass, 30 to 40 % behind trees.",
+      ),
       field.source && h("p", null, "Photo: ", field.source, field.licence ? `, ${field.licence}` : ""),
     );
   }

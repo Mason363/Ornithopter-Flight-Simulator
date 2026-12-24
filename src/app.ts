@@ -20,6 +20,10 @@ const store = (): Store | null => {
 };
 /** One click on the trim, degrees at the tail. */
 const TRIM = 0.5;
+const CALM = { speed: 0, from: 0, gusts: 0 };
+/** A lesson that starts in the air waits this long, s, and for this much throttle. */
+const READ = 1.5;
+const READY = 0.6;
 
 export class App {
   settings: Settings;
@@ -106,7 +110,7 @@ export class App {
     const field = this.field.field;
     this.session = new Session(bird, {
       conditions: this.now,
-      wind: { ...s.wind, ...l?.wind, seed: this.seed },
+      wind: { ...(l ? (l.wind ?? CALM) : s.wind), seed: this.seed },
       soc: s.pack,
       start: l?.start,
       trees: (x, y, z) => inTrees(field, x, y, z),
@@ -117,6 +121,7 @@ export class App {
     this.seen = 0;
     this.full = 0;
     this.counted = false;
+    this.wait = l?.start ? READ : 0;
     if (!l?.start) this.devices.cut();
     this.view.jump();
     this.onChange();
@@ -173,7 +178,10 @@ export class App {
     const input = this.devices.read(dt);
     s.input(input);
     Object.assign(s.trim, this.trim);
-    if (!this.paused) {
+    if (this.wait > 0) {
+      this.wait -= dt;
+      if (s.command.throttle < READY) this.wait = Math.max(this.wait, 0.01);
+    } else if (!this.paused) {
       if (s.phase === "hand") {
         const hand = this.devices.source === "controller" || this.devices.source === "touch";
         this.full = s.command.throttle > 0.95 ? this.full + dt : 0;
@@ -194,9 +202,11 @@ export class App {
       screen: { width, distance: c.screen.distance / 100 },
     };
     this.box = this.view.draw(s.flight, look, dt);
-    this.sound.update(s.flight, c.volume, this.paused || s.phase === "down");
+    this.sound.update(s.flight, c.volume, this.paused || this.wait > 0 || s.phase === "down");
   }
   box: ReturnType<View["draw"]> = null;
+  /** seconds until a flight that starts in the air begins */
+  wait = 0;
 
   /** Lets the judge see what is new. */
   private look(): void {

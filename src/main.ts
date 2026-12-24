@@ -138,9 +138,11 @@ async function start(): Promise<void> {
     say.textContent =
       s.phase === "hand"
         ? `${lesson ? `${lesson.how} ` : ""}${c.throttle < 0.9 ? "Throttle up." : "Throw it."}`
-        : lesson && !app.progress?.done
-          ? (app.progress?.say ?? lesson.how)
-          : "";
+        : lesson && app.wait > 0
+          ? `${lesson.how} ${c.throttle < 0.6 ? "Throttle over half to begin." : ""}`
+          : lesson && !app.progress?.done
+            ? (app.progress?.say ?? "")
+            : "";
     const f = s.flight;
     const metric = app.settings.units === "metric";
     const m = (v: number) => (metric ? `${v.toFixed(0)} m` : `${(v * 3.281).toFixed(0)} ft`);
