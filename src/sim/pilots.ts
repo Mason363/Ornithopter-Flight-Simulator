@@ -8,21 +8,38 @@ export interface Wish {
   bank: number;
   pitch: number;
   throttle: number;
+  /** height to hold: the pilot finds the throttle that does it */
+  height?: number;
+  /** turn and nose stick let go */
+  free?: boolean;
 }
 export interface Skill {
   /** seconds between seeing and moving */
   late: number;
-  /** stick for one degree off, and for one degree a second */
+  /** degrees of tail for one degree off, and for one degree a second */
   turn: number;
   turnRate: number;
   nose: number;
   noseRate: number;
+  /** degrees of tail against the bank for each degree of it, so that a turn does not steepen */
+  against: number;
   /** moves the sticks only this often, s */
   every: number;
 }
-export const STEADY: Skill = { late: 0.25, turn: 0.022, turnRate: 0.006, nose: 0.03, noseRate: 0.006, every: 0.05 };
-/** Half a second late, twice the stick, in jerks. */
-export const BEGINNER: Skill = { late: 0.5, turn: 0.045, turnRate: 0.002, nose: 0.05, noseRate: 0.002, every: 0.25 };
+/** Gains with which pilots fly the slow solver well: small ones, the nose is mostly left alone. */
+export const STEADY: Skill = {
+  late: 0.3,
+  turn: 0.4,
+  turnRate: 0.08,
+  nose: 0.25,
+  noseRate: 0.05,
+  against: 0.15,
+  every: 0.05,
+};
+/** Half a second late as well, but with small corrections: what a beginner has to learn. */
+export const CALM: Skill = { late: 0.5, turn: 0.35, turnRate: 0, nose: 0.1, noseRate: 0, against: 0, every: 0.25 };
+/** Half a second late, twice the stick, in jerks, and no feeling for how fast it already turns. */
+export const BEGINNER: Skill = { late: 0.5, turn: 0.8, turnRate: 0, nose: 0.6, noseRate: 0, against: 0, every: 0.25 };
 
 interface Seen {
   t: number;
@@ -36,6 +53,8 @@ export class Pilot {
   private readonly seen: Seen[] = [];
   private readonly skill: Skill;
   private next = 0;
+  private throttle = 0;
+  private found = 0;
   private hands: Command = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
   constructor(skill: Skill) {
     this.skill = skill;
@@ -59,18 +78,25 @@ export class Pilot {
       });
     }
     while (this.seen.length > 2 && this.seen[1].t <= f.t - this.skill.late) this.seen.shift();
+    // the throttle thumb is slow, except to shut it
+    const slow = old && wish.throttle > 0 ? clamp(dt / 0.8, 0, 1) : 1;
+    if (wish.height !== undefined)
+      this.found = clamp(this.found + 0.015 * dt * clamp(wish.height - f.p[2], -5, 5), -0.4, 0.2);
+    this.throttle += slow * (clamp(wish.throttle + this.found, 0, 1) - this.throttle);
     if (f.t >= this.next) {
       this.next = f.t + this.skill.every;
       const q = this.seen[0];
       const k = this.skill;
+      const t = s.bird.throws;
+      const nose = k.nose * (wish.pitch - q.pitch) - k.noseRate * q.pitching;
       this.hands = {
-        roll: clamp(k.turn * (wish.bank - q.bank) - k.turnRate * q.rolling, -1, 1),
-        pitch: clamp(k.nose * (wish.pitch - q.pitch) - k.noseRate * q.pitching, -1, 1),
+        roll: clamp((k.turn * (wish.bank - q.bank) - k.turnRate * q.rolling - k.against * q.bank) / t.roll, -1, 1),
+        pitch: clamp(nose / t.nose, -1, 1),
         yaw: 0,
-        throttle: clamp(wish.throttle, 0, 1),
+        throttle: this.throttle,
       };
     }
-    return this.hands;
+    return wish.free ? { ...this.hands, roll: 0, pitch: 0 } : this.hands;
   }
 }
 
@@ -90,6 +116,6 @@ export function steer(s: Session, heading: number, height: number, level: number
   const off = turnTo(f.angles()[2], heading);
   const bank = clamp(off * 0.6, -most, most);
   const low = height - f.p[2];
-  const throttle = clamp(level + 0.08 * low - 0.1 * f.v[2] + 0.004 * Math.abs(bank), 0.3, 1);
-  return { bank, pitch: 14 + 0.2 * Math.abs(bank) + clamp(low, -3, 5), throttle };
+  const throttle = clamp(level + 0.05 * low - 0.08 * f.v[2] + 0.004 * Math.abs(bank), 0.35, 1);
+  return { bank, pitch: 14 + 0.2 * Math.abs(bank) + clamp(low, -3, 4), throttle, height };
 }

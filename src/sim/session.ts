@@ -211,8 +211,8 @@ export class Session {
   }
 }
 
-/** Half the speed that breaks it, wings about level, not on the nose: a landing. */
+/** Nothing broken, wings about level, not on the nose: a landing. */
 export function landing(bird: Bird, t: Touch): Ending {
   if (t.hit > bird.breaks) return "broken";
-  return t.hit <= bird.breaks / 2 && Math.abs(t.bank) < 45 && t.part !== "nose" ? "landed" : "hard";
+  return Math.abs(t.bank) < 45 && t.part !== "nose" ? "landed" : "hard";
 }

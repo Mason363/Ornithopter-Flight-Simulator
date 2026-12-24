@@ -94,7 +94,11 @@ export function explain(session: Session): Words {
   const hit = s.touch ? `${s.touch.hit.toFixed(1)} m/s` : "";
   switch (s.ending) {
     case "landed":
-      return { title: "Landed", what: `Touched down at ${hit}, nothing broken.`, next: "" };
+      return {
+        title: "Landed",
+        what: `Touched down at ${hit}, nothing broken.`,
+        next: s.touch && s.touch.hit > s.bird.breaks / 2 ? "Softer: pull a little just before the grass." : "",
+      };
     case "trees":
       return {
         title: "In the trees",

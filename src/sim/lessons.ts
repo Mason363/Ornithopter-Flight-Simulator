@@ -2,6 +2,7 @@
 import type { AirStart, Sample, Session } from "./session.ts";
 import type { Faults } from "./conditions.ts";
 import type { WindSetup } from "../model/wind.ts";
+import { clamp } from "../model/math.ts";
 import { headingTo, steer, turnTo, type Wish } from "./pilots.ts";
 
 export interface Progress {
@@ -33,7 +34,7 @@ const go = (say: string): Progress => ({ done: null, say });
 const pass = (say: string): Progress => ({ done: "pass", say });
 const fail = (say: string): Progress => ({ done: "fail", say });
 /** Throttle a scripted pilot starts from; the height hold does the rest. */
-const LEVEL = 0.85;
+const LEVEL = 0.78;
 const flat = (n: Sample) => Math.hypot(n.p[0], n.p[1]);
 const ended = (s: Session): Progress | null =>
   s.ending === null ? null : fail(s.ending === "landed" ? "Down already. Again." : "Again.");
@@ -60,6 +61,15 @@ function pattern(s: Session, height: number): Wish {
   const goal = right ? (side < 25 ? [40, 45] : [65, -20]) : side > -25 ? [40, -45] : [65, 20];
   if (ahead < 15 && Math.abs(turnTo(h, 0)) > 60) return steer(s, side > 0 ? -20 : 20, height, LEVEL);
   return steer(s, headingTo(s, goal[0], goal[1]), height, LEVEL);
+}
+
+/** Comes down on a heading and flares over the grass. */
+function down(s: Session, heading: number): Wish {
+  const f = s.flight;
+  const z = f.p[2];
+  const w = steer(s, heading, 1, 0.3);
+  if (z > 2.6) return { bank: w.bank, pitch: 11, throttle: clamp(0.5 - 0.2 * (f.v[2] + 1.4), 0, 0.9) };
+  return { bank: 0, pitch: 28, throttle: z > 1.6 ? 0.55 : 0 };
 }
 
 export const LESSONS: Lesson[] = [
@@ -191,13 +201,7 @@ export const LESSONS: Lesson[] = [
         if (n.t > 60) return fail("Took too long.");
         return go(n.p[2] > 3 ? "Less throttle, come down" : "Throttle off, pull");
       },
-      show: (s) => {
-        const f = s.flight;
-        const z = f.p[2];
-        const w = steer(s, 90, 1, 0.3);
-        if (z > 2.6) return { bank: w.bank, pitch: 11, throttle: clampTo(0.62 - 0.12 * (f.v[2] + 1.4), 0.3, 0.9) };
-        return { bank: 0, pitch: 28, throttle: z > 1.6 ? 0.55 : 0 };
-      },
+      show: (s) => down(s, 90),
     }),
   },
   {
@@ -210,20 +214,43 @@ export const LESSONS: Lesson[] = [
     faults: { balance: 0, uneven: 0, trim: [4, 0] },
     judge: () => {
       const hold = new Hold();
+      // a radio's own trims move the stick's middle, so "let go" means that the sticks rest, wherever
+      let rest = { roll: 0, pitch: 0 };
+      // the scripted pilot: next click, and until when he lets go
+      let next = 3;
+      let free = -1;
       return {
         look(s, n) {
           const e = ended(s);
           if (e) return e;
           if (n.p[2] < 5) return fail("Below 5 m. More throttle while you trim.");
           if (n.t > 120) return fail("Took too long.");
-          const c = n.command;
-          const free = Math.abs(c.roll) + Math.abs(c.yaw) < 0.08 && Math.abs(c.pitch) < 0.08;
-          const t = hold.time(free && Math.abs(n.bank) < 20 && Math.abs(n.climb) < 1.5, n.t);
+          const { roll, pitch, yaw } = n.command;
+          const still = Math.abs(roll + yaw - rest.roll) < 0.03 && Math.abs(pitch - rest.pitch) < 0.03;
+          if (!still) rest = { roll: roll + yaw, pitch };
+          const t = hold.time(still && Math.abs(n.bank) < 20 && Math.abs(n.climb) < 1.5, n.t);
           if (t >= 4) return pass("Flies by itself.");
-          const side = n.command.roll > 0.08 ? "right" : "left";
-          return go(free ? `Hands off: ${secs(4 - t)}` : `Trim ${side} until you can let go`);
+          if (t > 0.5) return go(`Hands off: ${secs(4 - t)}`);
+          if (still && Math.abs(n.bank) > 8)
+            return go(`It tips ${n.bank > 0 ? "right: trim left" : "left: trim right"}`);
+          return go("Hold it level, trim, let go");
         },
-        show: (s) => pattern(s, 25),
+        show(s) {
+          const f = s.flight;
+          const w = pattern(s, 25);
+          if (f.t < free) return { ...w, free: true };
+          const left = s.setup.conditions.faults.trim[0] + s.trim.roll;
+          if (Math.abs(left) > 0.3) {
+            if (f.t > next) {
+              s.trim.roll -= Math.sign(left) * 0.5;
+              next = f.t + 0.5;
+            }
+            return w;
+          }
+          const [, bank, heading] = f.angles();
+          if (f.t > next + 2 && Math.abs(bank) < 4 && Math.abs(Math.abs(heading) - 90) < 25) free = f.t + 4.6;
+          return w;
+        },
       };
     },
   },
@@ -237,6 +264,9 @@ export const LESSONS: Lesson[] = [
       const did = { climb: false, right: false, left: false, glide: false };
       const hold = new Hold();
       let turned = 0;
+      let landing = 0;
+      let most = 0;
+      let least = 0;
       let old: number | null = null;
       return {
         look(s, n) {
@@ -253,26 +283,34 @@ export const LESSONS: Lesson[] = [
           if (n.p[2] > 15) did.climb = true;
           if (old !== null) turned += turnTo(old, n.heading);
           old = n.heading;
-          if (!did.climb) return go("Climb to 15 m");
-          if (turned > 150) did.right = true;
-          if (turned < -150) did.left = true;
-          if (did.right && !did.left) turned = Math.min(turned, 0);
-          if (did.left && !did.right) turned = Math.max(turned, 0);
+          if (!did.climb) {
+            most = least = turned;
+            return go("Climb to 15 m");
+          }
+          most = Math.max(most, turned);
+          least = Math.min(least, turned);
+          if (turned - least > 150) did.right = true;
+          if (most - turned > 150) did.left = true;
           if (!did.right || !did.left)
             return go(did.right ? "Turn left" : did.left ? "Turn right" : "Turn right, then left");
           const off = n.command.throttle < 0.05 && n.p[2] > 12;
           if (hold.time(off, n.t) >= 2) did.glide = true;
           return go(did.glide ? "Land" : "Above 12 m: throttle off for 2 s");
         },
-        show: (s) => pattern(s, 20),
+        show(s) {
+          if (!did.right || !did.left) return pattern(s, 20);
+          if (!did.glide) return { bank: 0, pitch: 5, throttle: 0 };
+          // down across the field, in front of the pilot
+          const p = s.flight.p;
+          const h = s.flight.angles()[2];
+          if (!landing && p[2] < 10 && Math.abs(p[1]) > 25 && -h * p[1] > 60 * Math.abs(p[1]))
+            landing = p[1] > 0 ? -1 : 1;
+          return landing ? down(s, headingTo(s, 28, 25 * landing)) : pattern(s, 8);
+        },
       };
     },
   },
 ];
-
-function clampTo(x: number, a: number, b: number): number {
-  return Math.min(b, Math.max(a, x));
-}
 
 function turn(side: "right" | "left", sign: 1 | -1): Lesson {
   return {
