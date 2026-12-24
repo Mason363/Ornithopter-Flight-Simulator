@@ -1,8 +1,8 @@
 /**
  * The bird in real time. No browser, no graphics, no clock: the same inputs give the same flight.
  *
- * A rigid body that can move and turn every way, the turning crank and two bending spars: nine equations, solved
- * together. Each
+ * A rigid body that can move and turn every way, the turning crank, two bending spars and two twisting
+ * wings: eleven equations, solved together. Each
  * wing is a still middle strip and six strips on the beating spar. A strip feels its own wind, the wash of all the
  * others and the air it carries along, and the wing twists under its own load. Tail halves, fin, body, motor and
  * pack follow the formulas of the slow solver the wing was fitted to. See docs/flight-model.md.
@@ -20,8 +20,8 @@ export const STEP = 1 / 500;
 const PER_WING = 7;
 const STRIPS = 2 * PER_WING;
 const HISTORY = 256;
-/** unknowns of a step: three ways to go, three to turn, the crank, the bending of either spar */
-const N = 9;
+/** unknowns of a step: three ways to go, three to turn, the crank, the bending of either spar, either wing's twist */
+export const N = 11;
 /** a loaded spar bends like (r / R) to this power */
 const BEND = 1.7;
 const RPM = 30 / Math.PI;
@@ -158,6 +158,9 @@ export class Flight {
   /** for the fit: sees the wings' part of the equations and the last solution */
   probe: ((M: Float64Array, b: Float64Array, last: Float64Array) => void) | null = null;
 
+  /** for the fit: what bird and crank speed up by is known; only the wings' bending and twist are worked out */
+  imposed: ArrayLike<number> | null = null;
+
   private readonly load: [number, number];
   private readonly Kt: number;
   private readonly dutyScale: number;
@@ -173,7 +176,6 @@ export class Flight {
   /** how far the cloth bellies out, as a share of the chord, and the normal wind that is worth */
   private readonly belly = new Float64Array(STRIPS);
   private readonly twistSpeed = [0, 0];
-  private readonly twistGain = [0, 0];
   private readonly history = new Float64Array(HISTORY * 5);
   private steps = 0;
   private readonly accel = new Float64Array(N);
@@ -272,16 +274,7 @@ export class Flight {
     this.crankSpeed = 2 * Math.PI * (s.rate ?? 5);
     if (s.tail) [this.tail[0], this.tail[1]] = s.tail;
     for (const a of [this.w, this.lagged, this.airPush, this.belly, this.history, this.accel, this.felt]) a.fill(0);
-    for (const a of [
-      this.twist,
-      this.twistSpeed,
-      this.twistGain,
-      this.bend,
-      this.bendSpeed,
-      ...this.wash,
-      this.tailPush,
-    ])
-      a.fill(0);
+    for (const a of [this.twist, this.twistSpeed, this.bend, this.bendSpeed, ...this.wash, this.tailPush]) a.fill(0);
     this.t = this.amps = this.steps = this.usedMah = this.onGround = 0;
     this.touch = null;
     return this;
@@ -366,7 +359,6 @@ export class Flight {
     this.M.fill(0);
     this.b.fill(0);
     this.meetTheAir(flap, air);
-    this.twistWings(dt);
     this.pushOnWings(dt, flap);
     this.probe?.(this.M, this.b, this.accel);
     this.washAtTail(dt, speed, flap[1] * this.crankSpeed);
@@ -375,7 +367,8 @@ export class Flight {
     if (this.hasGround) this.ground(dt, flap[0]);
     this.bodyMass();
     this.motor(dt, duty);
-    solveSymmetric(this.M, this.b, N);
+    if (this.imposed) this.solveWings(this.imposed);
+    else solveSymmetric(this.M, this.b, N);
     this.move(dt);
   }
 
@@ -430,39 +423,6 @@ export class Flight {
       s.along = dot(wind, chord);
       s.square = dot(wind, normal) - fit.induced * wash;
       s.lift = Math.PI * fit.liftSlope * s.c * (s.still ? fit.middle : 1 + (fit.tip - 1) * s.twist);
-    }
-  }
-
-  /** Each wing's twist, driven by its own push and held by the sail; solved with the damping of the air in it. */
-  private twistWings(dt: number): void {
-    const f = this.fit;
-    const turn = [0, 0];
-    const damping = [0, 0];
-    const spring = [0, 0];
-    const inertia = [0, 0];
-    for (let i = 0; i < STRIPS; i++) {
-      const s = this.places[i];
-      if (s.still) continue;
-      const h = s.left ? 1 : 0;
-      const along = Math.max(s.along, 0);
-      const arm = AIR * this.load[h] * along * s.dr * s.twist * s.c;
-      const bellied = 2 * this.belly[i] * s.along;
-      turn[h] += arm * f.pushPoint * (f.quick * (s.square + bellied) * s.lift + (1 - f.quick) * this.lagged[i]);
-      turn[h] += arm * (0.5 - f.pushPoint) * s.lift * bellied + s.twist * 0.5 * s.c * this.airPush[i];
-      const quick = arm * f.pushPoint * s.lift * f.quick * s.twist;
-      damping[h] += quick * 0.75 * s.c;
-      spring[h] += quick * along;
-      inertia[h] += this.carried(s) * (0.5 * s.c * s.twist) ** 2 + s.m * (s.mx * s.twist) ** 2;
-    }
-    const stiff = Math.pow(this.case.stiff ?? 1, f.sailPower);
-    for (let h = 0; h < 2; h++) {
-      const e = this.twist[h] - f.twistRest;
-      const hold = stiff * (f.twistSoft * e + f.twistStop * e * e * e);
-      const slope = stiff * (f.twistSoft + 3 * f.twistStop * e * e);
-      const resist = inertia[h] / dt + f.twistDamping + damping[h] + dt * (slope + spring[h]);
-      const old = this.twistSpeed[h];
-      this.twistSpeed[h] = clamp(((inertia[h] / dt) * old + turn[h] - hold) / resist, -60, 60);
-      this.twistGain[h] = (this.twistSpeed[h] - old) / dt;
     }
   }
 
@@ -533,6 +493,11 @@ export class Flight {
         const couple = AIR * this.load[h] * s.dr * s.along * s.lift * bellied * (0.5 - fit.pushPoint) * s.c;
         b[4] -= couple * cos;
         b[5] -= couple * side * sin;
+        // the push behind the spar twists the wing; more twist, less push: counted in within the step
+        b[9 + h] += s.twist * (lift * back + couple);
+        const eases = AIR * this.load[h] * s.dr * Math.max(s.along, 0) * s.lift * fit.quick * back * s.twist * s.twist;
+        M[(9 + h) * (N + 1)] += dt * eases * (0.75 * s.c + dt * s.along) + s.m * (s.mx * s.twist) ** 2;
+        b[9 + h] -= dt * eases * s.along * this.twistSpeed[h];
       }
 
       // the air carried along: a mass that counts only square to the strip
@@ -548,7 +513,8 @@ export class Flight {
       J[5] = px * n[1] - py * n[0];
       J[6] = s.still ? 0 : (sweep[1] * n[1] + sweep[2] * n[2]) * slope;
       J[7 + h] = s.still ? 0 : s.bend * (cos * n[2] - side * sin * n[1]);
-      J[8 - h] = 0;
+      J[8 - h] = J[10 - h] = 0;
+      J[9 + h] = 0.5 * s.c * s.twist;
       const own = s.still ? 0 : flapping;
       let [ax, ay, az] = this.speedingUp(px, py, pz, sweep[1] * own, sweep[2] * own);
       if (!s.still) {
@@ -559,9 +525,8 @@ export class Flight {
       const turnY = w[2] * n[0] - w[0] * n[2] - side * cos * own;
       const turnZ = w[0] * n[1] - w[1] * n[0] - sin * own;
       const turning = wind[0] * turnX + wind[1] * turnY + wind[2] * turnZ - twistSpeed * s.along;
-      const twisting = s.still ? 0 : 0.5 * s.c * s.twist * this.twistGain[h];
-      const given = ax * n[0] + ay * n[1] + az * n[2] - fit.turnRate * turning + twisting;
-      let gain = given - twisting;
+      const given = ax * n[0] + ay * n[1] + az * n[2] - fit.turnRate * turning;
+      let gain = given;
       for (let r = 0; r < N; r++) {
         gain += J[r] * accel[r];
         b[r] -= carried * given * J[r];
@@ -603,9 +568,16 @@ export class Flight {
       this.addMass(m, mx, my, mz, sy * slope, sz * slope, 7 + h, -side * sin * s.bendMass, cos * s.bendMass);
     }
     for (let h = 0; h < 2; h++) {
+      // springs as they will be at the end of the step
       const stiff = this.bird.wing.spar * fit.spar * (this.case.stiff ?? 1);
-      b[7 + h] -= stiff * (this.bend[h] + fit.sparDamping * this.bendSpeed[h]);
-      M[(7 + h) * (N + 1)] += dt * stiff * fit.sparDamping + 1e-9;
+      b[7 + h] -= stiff * (this.bend[h] + (fit.sparDamping + dt) * this.bendSpeed[h]);
+      M[(7 + h) * (N + 1)] += dt * stiff * (fit.sparDamping + dt) + 1e-9;
+      const sail = Math.pow(this.case.stiff ?? 1, fit.sailPower);
+      const e = this.twist[h] - fit.twistRest;
+      const steep = sail * (fit.twistSoft + 3 * fit.twistStop * e * e);
+      b[9 + h] -=
+        sail * (fit.twistSoft * e + fit.twistStop * e * e * e) + (fit.twistDamping + dt * steep) * this.twistSpeed[h];
+      M[(9 + h) * (N + 1)] += dt * (fit.twistDamping + dt * steep) + 1e-9;
     }
     this.steps++;
   }
@@ -668,15 +640,18 @@ export class Flight {
     const a = ((n - whole) % HISTORY) * 5;
     const c = ((n - Math.min(n, whole + 1)) % HISTORY) * 5;
     const old = (k: number) => history[a + k] * (1 - part) + history[c + k] * part;
+    // lift summed along the span, seen as the sinking of an air column as wide as the wing's root is deep
     const size = 1.15 * chord;
+    const share = 1 / size / size;
+    const beat = (fit.washFlap * old(4) * size) / speed;
     for (let h = 0; h < 2; h++) {
       const own = 2 * h;
       const other = 2 - own;
       const [i, o, xi, xo] = [old(own), old(own + 1), old(other), old(other + 1)];
       const w = this.wash[h];
-      w[0] = (fit.washAlong * (i + o + xi + xo)) / 2 / size + fit.washFlap * old(4) * (o + xo) * 0.1;
-      w[1] = ((h ? -1 : 1) * fit.washSide * (i + o)) / size;
-      w[2] = -(fit.washInner * i + fit.washOuter * o + fit.crossInner * xi + fit.crossOuter * xo) / size;
+      w[0] = share * ((fit.washAlong / 2) * (i + o + xi + xo) + beat * (o + xo));
+      w[1] = share * (h ? -1 : 1) * fit.washSide * (i + o);
+      w[2] = -share * (fit.washInner * i + fit.washOuter * o + fit.crossInner * xi + fit.crossOuter * xo);
     }
   }
 
@@ -809,13 +784,20 @@ export class Flight {
         this.touch = { t: this.t, part, sink: -this.v[2], speed, hit: -up, pitch, bank };
       }
       const firm = (wing ? 120 : 950) * this.mass;
-      const damp = (wing ? 2.7 : 9.5) * this.mass;
-      const N = clamp(-firm * height - damp * up, 0, 270 * this.mass);
+      // grass gives back little: over half of what would stop a bounce at once
+      const damp = (wing ? 13 : 35) * this.mass;
+      const N = clamp(-firm * (height + dt * up) - damp * up, 0, 270 * this.mass);
       const slip: Vec = [u[0] - R[6] * up, u[1] - R[7] * up, u[2] - R[8] * up];
       const rate = Math.hypot(slip[0], slip[1], slip[2]);
       const drag = Math.min(0.55 * N, 8 * this.mass * rate) / Math.max(rate, 1e-6);
       const push = [N * R[6] - drag * slip[0], N * R[7] - drag * slip[1], N * R[8] - drag * slip[2]];
       this.push([x, y, z], push);
+      if (N > 0) {
+        // the contact changes within the step as well: counted in, or a light wing tip would hop for ever
+        this.resist([x, y, z], [R[6], R[7], R[8]], (damp + firm * dt) * dt);
+        this.resist([x, y, z], [R[0], R[1], R[2]], drag * dt);
+        this.resist([x, y, z], [R[3], R[4], R[5]], drag * dt);
+      }
     }
     this.onGround = touching ? this.onGround + dt : 0;
     if (touching) for (let k = 0; k < 3; k++) b[3 + k] -= 0.03 * this.mass * w[k];
@@ -850,6 +832,7 @@ export class Flight {
     this.crankSpeed += b[6] * dt;
     this.accel.set(b);
     for (let h = 0; h < 2; h++) {
+      this.twistSpeed[h] = clamp(this.twistSpeed[h] + b[9 + h] * dt, -60, 60);
       this.twist[h] = clamp(this.twist[h] + this.twistSpeed[h] * dt, -1.3, 1.3);
       this.bendSpeed[h] = clamp(this.bendSpeed[h] + b[7 + h] * dt, -60, 60);
       this.bend[h] = clamp(this.bend[h] + this.bendSpeed[h] * dt, -0.5, 0.5);
@@ -873,8 +856,28 @@ export class Flight {
     R[8] = R[0] * R[4] - R[3] * R[1];
   }
 
-  /** Puts the bird into a recorded state; what its air remembers stays. For the fit. `speedUp`: body axes, SI. */
-  place(s: Recorded, speedUp?: ArrayLike<number>): void {
+  private solveWings(known: ArrayLike<number>): void {
+    const { M, b } = this;
+    const small = new Float64Array(16);
+    const rest = new Float64Array(4);
+    for (let r = 0; r < 4; r++) {
+      rest[r] = b[7 + r];
+      for (let k = 0; k < 7; k++) rest[r] -= M[(7 + r) * N + k] * known[k];
+      for (let k = 0; k <= r; k++) small[4 * r + k] = M[(7 + r) * N + 7 + k];
+    }
+    solveSymmetric(small, rest, 4);
+    for (let k = 0; k < 7; k++) b[k] = known[k];
+    b.set(rest, 7);
+  }
+
+  /** Adds something that resists a point's speeding up in one direction, like a mass. */
+  private resist([x, y, z]: Vec, d: Vec, much: number): void {
+    const j = [d[0], d[1], d[2], y * d[2] - z * d[1], z * d[0] - x * d[2], x * d[1] - y * d[0]];
+    for (let r = 0; r < 6; r++) for (let k = 0; k <= r; k++) this.M[r * N + k] += much * j[r] * j[k];
+  }
+
+  /** Puts the bird into a recorded state; what its air remembers stays. For the fit. */
+  place(s: Recorded): void {
     this.p.set(s.p);
     this.v.set(s.v);
     this.R = attitude(...s.angles);
@@ -884,7 +887,6 @@ export class Flight {
     this.amps = s.amps;
     this.soc = s.soc;
     this.t = s.t;
-    if (speedUp) for (let k = 0; k < 7; k++) this.accel[k] = speedUp[k];
   }
 }
 

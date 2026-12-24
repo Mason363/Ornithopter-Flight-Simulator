@@ -171,7 +171,7 @@ input:focus-visible {
   top: 44px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(680px, calc(100vw - 16px));
+  width: min(740px, calc(100vw - 16px));
   max-height: calc(100dvh - 60px);
   display: flex;
   flex-direction: column;
@@ -287,4 +287,16 @@ input:focus-visible {
   .row > span:first-child {
     flex-basis: 100%;
   }
+}
+.menu td .slider {
+  gap: 4px;
+}
+.menu td .slider output {
+  min-width: 38px;
+}
+.menu td input[type="range"] {
+  width: 56px;
+}
+.menu section {
+  overflow-x: auto;
 }

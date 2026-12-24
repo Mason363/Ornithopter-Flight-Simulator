@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { PLAIN_FIT, readBird, type Bird, type WingFit } from "../../src/model/bird.ts";
-import type { Flight } from "../../src/model/flight.ts";
+import { N, type Flight } from "../../src/model/flight.ts";
 import { advance, keptBack, readRuns, speedUp, type Run } from "./runs.ts";
 
 /** How far off each may be: m/s, degrees, degrees a second, rad/s, rad. */
@@ -122,12 +122,11 @@ function loadMisses(bird: Bird, fit: WingFit, runs: Run[]): Float64Array {
     const m = run.model(bird, fit);
     const wind = run.wind();
     const seen = new Float64Array(7);
-    let x: number[] = [];
     m.probe = (M, b, last) => {
       for (let r = 0; r < 7; r++) {
         let s = b[r];
-        for (let j = 0; j < 7; j++) s -= (r >= j ? M[r * 9 + j] : M[j * 9 + r]) * x[j];
-        for (let j = 7; j < 9; j++) s -= M[j * 9 + r] * last[j];
+        for (let j = 0; j < 7; j++) s -= (r >= j ? M[r * N + j] : M[j * N + r]) * m.imposed![j];
+        for (let j = 7; j < N; j++) s -= M[j * N + r] * last[j];
         seen[r] = s;
       }
       seen[6] = -seen[6];
@@ -138,15 +137,17 @@ function loadMisses(bird: Bird, fit: WingFit, runs: Run[]): Float64Array {
     let n = 0;
     let from = 0.3;
     const T = run.at(run.rows - 1, "t");
-    const scale = 1 / Math.sqrt((T / 0.16) * runs.length);
-    const small = scale / 5;
+    // a glide teaches as much as a beat and is easily outvoted: motor off counts double
+    const off = run.at(run.rows - 1, "duty") < 0.02 ? Math.SQRT2 : 1;
+    const scale = off / Math.sqrt((T / 0.16) * runs.length);
+    // averages decide where the bird goes; what happens within a beat only has to be about right
+    const small = scale / 14;
     const F = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"].map((c) => [`${c[0]}R${c[1]}`, `${c[0]}L${c[1]}`]);
     for (let k = 0; k < run.rows - 2; k++) {
       m.place(run.state(k));
-      x = speedUp(run, k, m.R);
-      m.place(run.state(k), x);
+      m.imposed = speedUp(run, k, m.R);
       const t = run.at(k, "t");
-      m.step(run.at(k + 1, "t") - t, run.at(k, "dR"), run.at(k, "dL"), run.at(k, "duty"), wind?.at(t));
+      advance(m, run, k, wind);
       if (t < 0.3) continue;
       for (let i = 0; i < 7; i++) {
         const d = seen[i] - (i < 6 ? run.at(k, F[i][0]) + run.at(k, F[i][1]) : run.at(k, "Q"));
@@ -196,8 +197,10 @@ function misses(bird: Bird, fit: WingFit, list: Stretch[], mean: boolean): Float
     const wind = s.run.wind();
     for (let k = s.hold; k < s.free; k++) {
       m.place(s.run.state(k));
+      m.imposed = speedUp(s.run, k, m.R);
       advance(m, s.run, k, wind);
     }
+    m.imposed = null;
     m.place(s.run.state(s.free));
     const parts = mean ? Math.round((s.run.at(s.end, "t") - s.run.at(s.free, "t")) / WINDOW) : (s.end - s.free) / 4;
     const scale = 1 / Math.sqrt(parts * list.length);

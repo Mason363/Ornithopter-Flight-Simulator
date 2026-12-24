@@ -281,10 +281,12 @@ export class View {
     const iw = Math.round(clamp(w * 0.24, 120, 360));
     const ih = Math.round(iw * 0.66);
     const x = 8;
-    const y = h - ih - 8;
+    // under the buttons where they need the whole width
+    const top = w < 700 ? 44 : 8;
+    const y = h - ih - top;
     this.paint(x, y, iw, ih, look.swap ? this.gaze.across : wide);
     if (f) this.paintShadow(f);
-    return { box: [x, 8, iw, ih], share: Math.tan((this.gaze.across * RAD) / 2) / Math.tan((wide * RAD) / 2) };
+    return { box: [x, top, iw, ih], share: Math.tan((this.gaze.across * RAD) / 2) / Math.tan((wide * RAD) / 2) };
   }
 
   dispose(): void {

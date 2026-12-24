@@ -72,13 +72,13 @@ export const PLAIN_FIT: Readonly<WingFit> = {
   sailPower: 0.5,
   spar: 1,
   sparDamping: 0.02,
-  washInner: 0.5,
-  washOuter: 0.5,
-  crossInner: 0.1,
-  crossOuter: 0.1,
+  washInner: 0.15,
+  washOuter: 0.15,
+  crossInner: 0.05,
+  crossOuter: 0.05,
   washAlong: 0,
   washDelay: 1,
-  washSide: 0.5,
+  washSide: 0.1,
   washFlap: 0,
   turnRate: 1,
 };
@@ -178,10 +178,52 @@ export interface Bird {
 
 const number = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
+type Loose = Record<string, unknown>;
+const object = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Fills in what a solver does not know: servos, throws, launch, what touches the ground. Sizes follow the span. */
+function complete(b: Loose): Loose {
+  const { wing, tail, fin, cg } = b as unknown as Bird;
+  if (
+    !object(wing) ||
+    !object(tail) ||
+    !object(fin) ||
+    !Array.isArray(cg) ||
+    !number(wing.R) ||
+    !Array.isArray(wing.hinge)
+  )
+    return b;
+  const span = number(b.span) ? b.span : 2 * (wing.hinge[0] + wing.R);
+  const k = span / 1.4;
+  const v = Math.sqrt(k);
+  const own = (name: string) => (object(b[name]) ? (b[name] as Loose) : {});
+  return {
+    ...b,
+    name: b.name ?? b.id,
+    span,
+    // no number given: a spar that hardly bends
+    wing: { ...wing, spar: wing.spar ?? 100 * k ** 4 },
+    tail: { ...tail, side: tail.side ?? 0.02 },
+    servo: { speed: 400, gap: 0.4, ...own("servo") },
+    throws: { middle: 8, up: 35, down: -20, roll: 10, ...own("throws") },
+    stall: { cn: 1, beat: 1.5 / v, ...own("stall") },
+    hull: {
+      nose: [cg[0] - 0.22 * k, 0.05 * k],
+      belly: [cg[0] - 0.05 * k, -0.05 * k],
+      tail: [tail.x + 0.15 * k, tail.y, tail.z - 0.05 * k],
+      fin: [fin.x + 0.1 * k, fin.z + 0.12 * k],
+      ...own("hull"),
+    },
+    launch: { speed: 7 * v, pitch: 10, throttle: 1, tail: 15, ...own("launch") },
+    breaks: b.breaks ?? 6.3 * v,
+    motor: { end: 1, ...own("motor") },
+  };
+}
+
 /** Every problem with a bird file, in words. Empty: the bird can be flown. */
 export function birdProblems(data: unknown): string[] {
   if (typeof data !== "object" || data === null) return ["This is not a bird file: it holds no object."];
-  const b = data as Partial<Bird> & Record<string, unknown>;
+  const b = complete(data as Loose) as Partial<Bird> & Loose;
   const out: string[] = [];
   if (b.format !== BIRD_FORMAT) return [`This is not a bird file: "format" must be "${BIRD_FORMAT}".`];
   if (!number(b.version) || b.version > BIRD_VERSION)
@@ -240,5 +282,5 @@ export function birdProblems(data: unknown): string[] {
 export function readBird(data: unknown): Bird {
   const p = birdProblems(data);
   if (p.length) throw new Error(p.slice(0, 5).join(" "));
-  return data as Bird;
+  return complete(data as Loose) as unknown as Bird;
 }

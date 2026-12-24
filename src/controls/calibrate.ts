@@ -15,6 +15,8 @@ const ORDER: Step[] = ["rest", "ends", "throttle", "roll", "pitch", "yaw", "done
 
 /** Share of its travel an axis must go, and how long it must stay there. */
 const FAR = 0.6;
+/** From rest in the middle half the travel is all there is, and half of that when the radio mixes two sticks. */
+const FROM_REST = 0.2;
 const LONG = 0.35;
 /** A second axis that moves this much with the first: the radio mixes. */
 const WITH = 0.3;
@@ -67,8 +69,7 @@ export class Calibrator {
       const used = taken.includes(i) && !(this.step === "pitch" && this.mixedSoFar && i !== this.found.throttle?.axis);
       if (!used && (best < 0 || Math.abs(s) > Math.abs(share[best]))) best = i;
     });
-    // from rest in the middle, half of the travel is all there is
-    const need = this.step === "throttle" ? FAR : FAR / 2;
+    const need = this.step === "throttle" ? FAR : FROM_REST;
     if (best < 0 || Math.abs(share[best]) < need) {
       this.since = 0;
       return;
