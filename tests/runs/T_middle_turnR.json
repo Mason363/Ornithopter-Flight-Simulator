@@ -1,0 +1,69 @@
+{
+  "format": "ornithopter-run",
+  "version": 1,
+  "name": "T_middle_turnR",
+  "bird": "ornithopter-1390",
+  "columns": [
+    "t",
+    "x",
+    "y",
+    "z",
+    "vx",
+    "vy",
+    "vz",
+    "pitch",
+    "bank",
+    "head",
+    "wx",
+    "wy",
+    "wz",
+    "ps",
+    "om",
+    "Q",
+    "I",
+    "Vb",
+    "soc",
+    "dR",
+    "dL",
+    "duty",
+    "W"
+  ],
+  "rows": 975,
+  "data": "T_middle_turnR.f32",
+  "set": "middle",
+  "setup": {
+    "load": 0.75,
+    "mass": 0.7356605929281284,
+    "CdA": 0.062,
+    "cg": [0.12419370295603555, 0.042426202186638715],
+    "gears": 0.9,
+    "ohm": 0.1144,
+    "x": 0.0000097,
+    "rint": 0.035,
+    "stiff": 1,
+    "duty_scale": 0.9282296650717704,
+    "soc": 1,
+    "uneven": 0
+  },
+  "start": { "speed": 7, "pitch": 14, "bank": 0, "climb": 0, "height": 30, "rate": 6, "tail": [12, 12] },
+  "gust": null,
+  "controls": {
+    "kind": "pilot",
+    "kp": 0.4,
+    "kd": 0.05,
+    "kb": 0.4,
+    "kr": 0.08,
+    "ky": 0,
+    "off": 0.15,
+    "bank": [
+      [0.5, 0],
+      [99, 30]
+    ],
+    "pitch": [
+      [0.5, 22],
+      [99, 26]
+    ],
+    "throttle": 0.9632000000000001
+  },
+  "end": "time"
+}

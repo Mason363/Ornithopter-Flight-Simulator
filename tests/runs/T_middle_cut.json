@@ -1,0 +1,60 @@
+{
+  "format": "ornithopter-run",
+  "version": 1,
+  "name": "T_middle_cut",
+  "bird": "ornithopter-1390",
+  "columns": [
+    "t",
+    "x",
+    "y",
+    "z",
+    "vx",
+    "vy",
+    "vz",
+    "pitch",
+    "bank",
+    "head",
+    "wx",
+    "wy",
+    "wz",
+    "ps",
+    "om",
+    "Q",
+    "I",
+    "Vb",
+    "soc",
+    "dR",
+    "dL",
+    "duty",
+    "W"
+  ],
+  "rows": 510,
+  "data": "T_middle_cut.f32",
+  "set": "middle",
+  "setup": {
+    "load": 0.75,
+    "mass": 0.7356605929281284,
+    "CdA": 0.062,
+    "cg": [0.12419370295603555, 0.042426202186638715],
+    "gears": 0.9,
+    "ohm": 0.1144,
+    "x": 0.0000097,
+    "rint": 0.035,
+    "stiff": 1,
+    "duty_scale": 0.9090909090909091,
+    "soc": 1,
+    "uneven": 0
+  },
+  "start": { "speed": 7, "pitch": 14, "bank": 0, "climb": 0, "height": 30, "rate": 6, "tail": [15, 15] },
+  "gust": null,
+  "controls": {
+    "kind": "script",
+    "steps": [
+      [0, 15, 15, 0.86],
+      [0.7, 15, 15, 0],
+      [1.8, 8, 8, 0],
+      [2.6, 28, 28, 0]
+    ]
+  },
+  "end": "time"
+}

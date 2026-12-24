@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Bird, WingFit } from "../../src/model/bird.ts";
-import { Flight, type Recorded, type Vec, type Wind } from "../../src/model/flight.ts";
+import { Flight, STEP, type Recorded, type Vec, type Wind } from "../../src/model/flight.ts";
 
 export interface RunFile {
   format: "ornithopter-run";
@@ -41,7 +41,8 @@ export interface RunFile {
   end?: string;
 }
 
-const NEEDED = "t x y z vx vy vz pitch bank head wx wy wz ps om Q I Vb soc dR dL duty W".split(" ");
+/** Columns the model cannot do without. */
+export const NEEDED = "t x y z vx vy vz pitch bank head wx wy wz ps om Q I Vb soc dR dL duty W".split(" ");
 
 export class Run {
   readonly file: RunFile;
@@ -147,9 +148,11 @@ export function speedUp(run: Run, k: number, R: ArrayLike<number>): number[] {
 export const keptBack = (name: string): boolean => name.startsWith("T_");
 
 /** Flies from one row to the next with the recorded controls. */
-export function advance(m: Flight, run: Run, k: number, wind: { at(t: number): Wind } | null, parts = 2): void {
+export function advance(m: Flight, run: Run, k: number, wind: { at(t: number): Wind } | null): void {
   const t = run.at(k, "t");
-  const dt = (run.at(k + 1, "t") - t) / parts;
+  const gap = run.at(k + 1, "t") - t;
+  const parts = Math.max(2, Math.ceil(gap / STEP - 1e-6));
+  const dt = gap / parts;
   const between = (c: string, f: number) => run.at(k, c) + (run.at(k + 1, c) - run.at(k, c)) * f;
   for (let i = 0; i < parts; i++) {
     const f = (i + 0.5) / parts;
