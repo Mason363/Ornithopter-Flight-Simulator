@@ -94,6 +94,10 @@ export function explain(session: Session): Words {
   const hit = s.touch ? `${s.touch.hit.toFixed(1)} m/s` : "";
   switch (s.ending) {
     case "landed":
+      if (!s.setup.start && s.touch && s.touch.t < 4) {
+        const [what, next] = why(s);
+        return { title: "Down at once", what: `${what} Nothing broken.`, next };
+      }
       return {
         title: "Landed",
         what: `Touched down at ${hit}, nothing broken.`,
