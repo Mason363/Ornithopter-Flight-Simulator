@@ -343,7 +343,7 @@ export class Menu {
       line.remove();
       view.setPlaces(app.field.field);
     };
-    const deg = (v: number) => `${v} deg`;
+    const deg = (v: number) => `${+v.toFixed(1)} deg`;
     const note = h("span");
     const page = [
       h("p", null, "The red line is your eye height. Move the horizon until far ground meets it."),

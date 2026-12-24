@@ -60,6 +60,7 @@ input:focus-visible {
   gap: 4px;
 }
 .inset {
+  overflow: hidden;
   position: absolute;
   border: 1px solid #222;
   pointer-events: none;
@@ -163,6 +164,7 @@ input:focus-visible {
 }
 .panel {
   position: absolute;
+  z-index: 1;
   background: #f4f4f2;
   border: 1px solid #555;
   border-radius: 4px;
