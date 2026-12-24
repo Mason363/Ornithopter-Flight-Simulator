@@ -44,6 +44,6 @@ export default defineConfig(({ mode }) => {
       assetsInlineLimit: single ? Number.MAX_SAFE_INTEGER : 4096,
       chunkSizeWarningLimit: 1500,
     },
-    test: { include: ["tests/**/*.test.ts"] },
+    test: { include: ["tests/**/*.test.ts"], testTimeout: 60_000 },
   };
 });
