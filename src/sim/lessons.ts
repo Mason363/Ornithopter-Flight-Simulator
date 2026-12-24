@@ -3,6 +3,7 @@ import type { AirStart, Sample, Session } from "./session.ts";
 import type { Faults } from "./conditions.ts";
 import type { WindSetup } from "../model/wind.ts";
 import { clamp } from "../model/math.ts";
+import { BOTTOM } from "../model/radio.ts";
 import { headingTo, steer, turnTo, type Wish } from "./pilots.ts";
 
 /** What to do now, as a picture. */
@@ -100,7 +101,7 @@ const flat = (n: Sample) => Math.hypot(n.p[0], n.p[1]);
 const ended = (s: Session): Progress | null =>
   s.ending === null ? null : fail(s.ending === "landed" ? "early" : "crash");
 /** The left stick is at the bottom: slow beat. */
-const low = (n: Sample) => n.command.throttle < 0.05;
+const low = (n: Sample) => n.command.throttle < BOTTOM;
 /** Down in the grass: first the motor switch, then it counts. Null: still flying. */
 function grounded(s: Session, pass: () => Progress): Progress | null {
   const on = s.run && s.bird.radio.switch;

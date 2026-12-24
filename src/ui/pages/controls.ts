@@ -7,6 +7,7 @@ import {
   axisMap,
   isOn,
   motorSwitch,
+  padName,
   shape,
   shapeThrottle,
   STICKS,
@@ -131,7 +132,7 @@ function radioRow(menu: Menu, pad: PadState | null): HTMLElement {
       round("radio", text.calibrate, () => calibrate(menu, pad)),
       h("i", { class: `lamp ${state}` }),
     ),
-    pad.id.replace(/\s*\(.*$/, ""),
+    padName(pad.id),
     round("sticks", text.calibrate, () => calibrate(menu, pad), state === "off" ? "call" : ""),
     pad.id in profiles &&
       round("bin", text.remove, () => {
@@ -365,6 +366,7 @@ export function calibrate(menu: Menu, pad: PadState, then = () => menu.show(), s
     if (!end) {
       app.settings.profiles[pad.id] = c.result();
       app.keep();
+      app.devices.take(pad);
     }
     if ((end += dt) > 1.2) then();
   };

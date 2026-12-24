@@ -5,6 +5,7 @@ import type { Action } from "./controls/profile.ts";
 import { conditions, type Conditions } from "./sim/conditions.ts";
 import { LESSONS, type Goal, type Judge, type Lesson, type Progress } from "./sim/lessons.ts";
 import { report, type Report } from "./sim/report.ts";
+import { BOTTOM, TOP } from "./model/radio.ts";
 import { REST, Session } from "./sim/session.ts";
 import { load, save, ZOOMS, type Settings, type Store } from "./settings/settings.ts";
 import { Sound } from "./sound/sound.ts";
@@ -25,8 +26,7 @@ const CALM = { speed: 0, from: 0, gusts: 0 };
 /** A lesson that starts in the air waits for this much throttle, and then this long, s. */
 const READY = 0.6;
 const LOOK = 0.7;
-/** Below the first the throttle is at the bottom, above the second it was raised again. */
-const LOW = 0.05;
+/** The throttle was raised again. */
 const RAISED = 0.3;
 /** Full throttle for this long, s, throws the bird. */
 const FULL = 1.2;
@@ -63,6 +63,7 @@ export class App {
   private counted = false;
   /** the same since the flight was over: the next one may begin */
   private low = false;
+  private hadSwitch = false;
   private seed = Math.floor(Math.random() * 1e9);
 
   constructor(canvas: HTMLCanvasElement) {
@@ -134,6 +135,17 @@ export class App {
   get waits(): boolean {
     return this.page === "field" && (this.session.phase === "hand" || this.wait > 0);
   }
+  /** The motor switch of the radio; null: there is none. */
+  private get real(): boolean | null {
+    return this.bird.bird.radio.switch ? this.devices.motor : null;
+  }
+  private get runs(): boolean {
+    return this.armed && (this.real ?? !this.off);
+  }
+  /** A radio in hand that is not calibrated: that comes before the flight. */
+  get asks(): boolean {
+    return this.waits && !this.paused && !this.busy && this.devices.asks;
+  }
   /** What the pilot has to do now. */
   get goal(): Goal | null {
     if (this.page === "start" || this.over) return null;
@@ -146,9 +158,9 @@ export class App {
       return s.run ? (this.progress?.goal ?? null) : { sign: "motorOn" };
     }
     if (!this.armed) return { sign: this.devices.motor === null || this.wait > 0 ? "throttleDown" : "motorOff" };
-    if (!s.run) return { sign: throttle > LOW ? "throttleDown" : "motorOn" };
+    if (!s.run) return { sign: throttle > BOTTOM ? "throttleDown" : "motorOn" };
     if (this.wait > 0) return throttle < READY ? { sign: "throttleUp" } : null;
-    return { sign: throttle < 0.9 ? "throttleUp" : "launch" };
+    return { sign: throttle < TOP ? "throttleUp" : "launch" };
   }
 
   restart(): void {
@@ -175,7 +187,7 @@ export class App {
     this.wait = l?.start ? LOOK : 0;
     this.armed = this.low;
     this.off = false;
-    this.session.run = false;
+    this.session.run = this.runs;
     this.low = false;
     this.devices.cut();
     this.view.jump();
@@ -257,10 +269,13 @@ export class App {
     const s = this.session;
     const { throttle } = s.command;
     // a real switch must have been off once, as the controller in the bird demands; in the air the stick will do
-    const real = this.bird.bird.radio.switch ? this.devices.motor : null;
-    if (real === null ? throttle < LOW : !real) this.armed = this.low = true;
-    if (this.wait > 0 && throttle < LOW) this.armed = true;
-    s.run = this.armed && (real ?? !this.off);
+    const real = this.real;
+    // another hand took over before the throw: what the last one did does not count
+    if (this.waits && (real !== null) !== this.hadSwitch) this.armed = this.low = false;
+    this.hadSwitch = real !== null;
+    if (real === null ? throttle < BOTTOM : !real) this.armed = this.low = true;
+    if (this.wait > 0 && throttle < BOTTOM) this.armed = true;
+    s.run = this.runs;
     s.lost = this.devices.lost && s.phase === "air";
     // a radio without the switch: nothing to teach, the simulator does it
     if (s.touch && real === null && this.devices.source === "controller") this.off = true;
@@ -276,7 +291,7 @@ export class App {
     }
     if (s.phase === "hand") {
       const { source } = this.devices;
-      this.full = s.run && throttle > 0.95 ? this.full + dt : 0;
+      this.full = s.run && throttle >= TOP ? this.full + dt : 0;
       if (this.settings.autoThrow && this.full > FULL && (source === "controller" || source === "touch")) s.launch();
     }
     s.advance(dt);

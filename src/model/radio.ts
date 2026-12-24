@@ -18,6 +18,10 @@ export interface Mixed {
   lifts?: boolean;
 }
 
+/** The left stick counts as at its bottom or top: trims and worn sticks do not always reach the ends. */
+export const BOTTOM = 0.1;
+export const TOP = 0.9;
+
 export const RADIO_DELAY = 0.04;
 
 /** Motor, 0 to 1, for the left stick, and the other way round. */

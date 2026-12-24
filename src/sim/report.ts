@@ -1,5 +1,6 @@
 /** What became of a flight: how it ended, what broke, and the one thing to do better. */
 import type { Part } from "../model/flight.ts";
+import { BOTTOM } from "../model/radio.ts";
 import type { Ending, Sample, Session } from "./session.ts";
 
 export type Tip =
@@ -75,12 +76,12 @@ function why(session: Session): Tip {
   if (steep > 60) return "bank";
   const high = Math.max(...last(trail, 5).map((s) => s.pitch));
   const back = last(trail, 5);
-  const chopped = back.some((s, i) => i > 0 && s.command.throttle < 0.05 && back[i - 1].command.throttle > 0.05);
+  const chopped = back.some((s, i) => i > 0 && s.command.throttle < BOTTOM && back[i - 1].command.throttle > BOTTOM);
   if (high > 45 && low < 10) return chopped ? "chop" : "nose";
   if (low < -25) return pushed < -0.2 ? "push" : "dive";
   if (now.command.throttle < 0.35 && !session.bird.radio.switch) return "motor";
   if (now.soc < 0.08) return "empty";
-  return now.command.throttle < 0.05 || now.command.throttle > 0.8 ? "sink" : "throttle";
+  return now.command.throttle < BOTTOM || now.command.throttle > 0.8 ? "sink" : "throttle";
 }
 
 /** Came down with the motor switched off. */

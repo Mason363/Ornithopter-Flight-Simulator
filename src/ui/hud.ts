@@ -1,6 +1,6 @@
 /** What lies over the picture: one button while flying, more when paused, the bird after a crash. */
 import type { App } from "../app.ts";
-import { MODES } from "../controls/profile.ts";
+import { MODES, padName } from "../controls/profile.ts";
 import { RAD } from "../model/math.ts";
 import type { Goal } from "../sim/lessons.ts";
 import { text } from "../text/index.ts";
@@ -11,6 +11,7 @@ import { radioState } from "./pages/controls.ts";
 import { keyName } from "./pages/help.ts";
 import { plan } from "./plan.ts";
 import { touchPads } from "./touch.ts";
+import { Patience, spell } from "./words.ts";
 
 /** Buttons are bright for this long after the pointer moved, s. */
 const AWAKE = 2.5;
@@ -46,6 +47,7 @@ export class Hud {
   private note: { goal: Goal; left: number } | null = null;
   private trim = "";
   private shown = "";
+  private readonly patience = new Patience();
   private state = "";
   private slow = 0;
 
@@ -161,7 +163,7 @@ export class Hud {
     const good = state === "on" || state === "half";
     this.lamp.className = `lamp ${state ?? ""}`;
     this.radio.classList.toggle("dim", !pad);
-    this.radio.title = pad ? (good ? pad.id.replace(/\s*\(.*$/, "") : text.calibrate) : text.noRadio;
+    this.radio.title = pad ? (good ? padName(pad.id) : text.calibrate) : text.noRadio;
   }
 
   private showGauges(): void {
@@ -241,11 +243,10 @@ export class Hud {
     const value = goal?.value === undefined ? "" : this.quantity(goal);
     // without a switch for it the sign names the key
     const { source, motor } = app.devices;
-    const action =
-      goal?.sign === "launch" ? "launch" : goal?.sign === "motorOn" || goal?.sign === "motorOff" ? "cut" : null;
-    const byKey = action === "cut" ? motor === null && source !== "touch" : source === "keyboard";
-    const press = action && byKey ? app.settings.keys[action].map(keyName).join(" ") : "";
-    const key = `${title?.id}${goal?.sign}${value}${press}`;
+    const late = this.patience.feed(this.note || !goal ? null : `${goal.sign} ${value}`, dt);
+    const { words, action } = spell(goal?.sign, source, motor !== null, app.settings.mode, late);
+    const press = action ? app.settings.keys[action].map(keyName).join(" ") : "";
+    const key = `${title?.id}${goal?.sign}${value}${press}${words}`;
     if (key === this.shown) return;
     this.shown = key;
     const pill = (sign: Icon, words: string, name = "") =>
@@ -258,7 +259,7 @@ export class Hud {
       );
     this.goal.replaceChildren(
       ...(title ? [pill(title.sign, text.course[title.id].title)] : []),
-      ...(goal ? [pill(goal.sign, value, `${text.signs[goal.sign]} ${value}`)] : []),
+      ...(goal ? [pill(goal.sign, `${words} ${value}`.trim(), `${text.signs[goal.sign]} ${value}`)] : []),
     );
   }
   private quantity({ value = 0, unit }: Goal): string {

@@ -1,5 +1,6 @@
 /** One panel with a few pages, chosen by signs. */
 import type { App } from "../app.ts";
+import { KEY_STICKS } from "../controls/keyboard.ts";
 import { text } from "../text/index.ts";
 import { h, round } from "./dom.ts";
 import type { Icon } from "./icons.ts";
@@ -32,6 +33,8 @@ export class Menu {
   stop: (() => void) | null = null;
   private page: Page = "lessons";
   private error = "";
+  /** it opened by itself before a flight: closed, the flight goes on */
+  private asked = false;
 
   constructor(app: App) {
     this.app = app;
@@ -56,12 +59,35 @@ export class Menu {
     const state = this.open && pad && radioState(this.app, pad);
     if (state === "off" || state === "half") calibrate(this, pad!, () => this.close(), state === "half");
   }
+  /** Before the flight, with an unknown radio in hand. Closed, or with a key of the keyboard, it flies without it. */
+  private ask(): void {
+    const { devices, settings } = this.app;
+    const { pad } = devices;
+    if (!pad) return;
+    this.toggle("controls");
+    this.asked = true;
+    calibrate(this, pad, () => this.close());
+    const fly = [...KEY_STICKS, "launch" as const].flatMap((k) => settings.keys[k]);
+    const key = (e: KeyboardEvent) => {
+      if (e.code === "Escape") e.stopImmediatePropagation();
+      else if (!fly.includes(e.code)) return;
+      this.close();
+    };
+    window.addEventListener("keydown", key, true);
+    this.stop = () => {
+      window.removeEventListener("keydown", key, true);
+      if (!devices.profile(pad).calibrated) devices.refuse();
+    };
+  }
   close(): void {
     this.leave();
     this.root.hidden = true;
     this.app.busy = false;
+    if (this.asked) this.app.paused = false;
+    this.asked = false;
   }
   frame(): void {
+    if (this.app.asks) this.ask();
     if (this.open) this.live?.();
   }
   leave(): void {

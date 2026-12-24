@@ -147,9 +147,19 @@ export const MODES: Record<1 | 2 | 3 | 4, [Stick, Stick, Stick, Stick]> = {
 };
 export type Mode = keyof typeof MODES;
 
+/** Name of a controller: browsers add numbers in front or behind. */
+export const padName = (id: string): string =>
+  id
+    .replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, "")
+    .replace(/\s*\(.*$/, "")
+    .trim() || "Controller";
+
+/** Radios need not fill the range from -1 to 1: this much of it a throttle does reach. */
+const REACH = 0.7;
+
 /** What to start from before anything is calibrated. */
 export function guessProfile(id: string, standard: boolean, axes: number, mode: Mode): Profile {
-  const name = id.replace(/\s*\(.*$/, "").trim() || "Controller";
+  const name = padName(id);
   if (standard) {
     // game controller: up is -1, pulling back lifts the nose
     const [lu, lr, ru, rr] = MODES[mode];
@@ -184,7 +194,7 @@ export function guessProfile(id: string, standard: boolean, axes: number, mode: 
   // radios send their channels in order: aileron, elevator, throttle, rudder
   const sticks: Partial<Record<Stick, AxisMap>> = { roll: axisMap(0) };
   if (axes > 1) sticks.pitch = axisMap(1, true);
-  if (axes > 2) sticks.throttle = axisMap(2);
+  if (axes > 2) sticks.throttle = axisMap(2, false, { min: -REACH, max: REACH });
   if (axes > 3) sticks.yaw = axisMap(3);
   return { name, mixing: "simulator", throttle: "stays", sticks, switches: {}, calibrated: false };
 }

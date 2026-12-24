@@ -101,6 +101,12 @@ export const en = {
     star: "First flight",
     flag: "Whole flight",
   },
+  /** a sign that nobody obeys for 5 s */
+  say: {
+    left: { throttleUp: "Left stick up", throttleDown: "Left stick down", throttleBack: "Left stick lower" },
+    right: { throttleUp: "Right stick up", throttleDown: "Right stick down", throttleBack: "Right stick lower" },
+    switch: { motorOn: "Motor switch on", motorOff: "Motor switch off" },
+  },
   course: {
     launch: { title: "Launch", goal: "10 m up, bank under 45°.", how: "Full throttle, throw, small turns only." },
     level: { title: "Level", goal: "10 s straight, height within 3 m.", how: "Throttle holds the height." },

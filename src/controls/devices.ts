@@ -31,6 +31,9 @@ export class Devices {
   motor: boolean | null = null;
   /** the controller was pulled out while it flew */
   lost = false;
+  /** a radio that nobody has calibrated here is in the pilot's hands */
+  asks = false;
+  private refused = "";
   /** set while keys, sticks or switches are being assigned: nothing flies then */
   listening = false;
   /** sticks on the screen, filled in by the touch pads */
@@ -158,11 +161,26 @@ export class Devices {
     return { command: { ...this.keys.command } };
   }
 
-  /** The device asked for, or the one used last. */
+  /** Just calibrated: it flies. */
+  take(pad: PadState): void {
+    this.refused = "";
+    this.start = [...pad.raw.axes];
+    if (this.settings().device === "auto") this.source = "controller";
+  }
+  /** Not to be calibrated: whatever else there is flies. */
+  refuse(): void {
+    this.refused = this.pad?.id ?? "";
+    this.asks = false;
+  }
+
+  /** The device asked for, or the one used last. A radio never calibrated asks first. */
   private choose(s: Settings): void {
+    const stranger = this.pad !== null && !this.profile(this.pad).calibrated;
+    if (!stranger) this.asks = false;
     if (s.device !== "auto") {
       this.lost = s.device === "controller" && !this.pad && (this.lost || this.source === "controller");
       this.source = s.device;
+      this.asks = s.device === "controller" && stranger && this.pad!.id !== this.refused;
       if (s.device === "controller" && !this.pad) this.source = "keyboard";
       return;
     }
@@ -175,12 +193,14 @@ export class Devices {
       this.source = "controller";
       this.lost = false;
     }
+    if (stranger && this.source === "controller") this.source = "keyboard";
     const stick = ["more", "less", "rollLeft", "rollRight", "noseUp", "noseDown"] as const;
     if (stick.some((k) => s.keys[k].some((c) => this.down.has(c)))) {
       this.source = "keyboard";
-      this.lost = false;
+      this.lost = this.asks = false;
     } else if (pad?.raw.axes.some((v, i) => Math.abs(v - (this.start[i] ?? v)) > 0.25)) {
-      this.source = "controller";
+      if (stranger) this.asks = pad.id !== this.refused;
+      else this.source = "controller";
       this.start = [...pad.raw.axes];
     }
   }

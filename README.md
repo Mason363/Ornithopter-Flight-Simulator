@@ -21,7 +21,7 @@ npm run check    # format, lint, types, tests
 
 |                         |                                                                                    |
 | ----------------------- | ---------------------------------------------------------------------------------- |
-| Radio with USB joystick | plug in, switch on, move a stick, press the radio sign, follow the sticks          |
+| Radio with USB joystick | plug in, switch on, play, move a stick, follow the pictures                        |
 | Game controller         | plug in, move a stick                                                              |
 | Mouse, touch            | drag to steer; two sticks on a touch screen, modes 1 to 4                          |
 | Keys                    | W S throttle, arrows turn and nose, Space throw, X motor, R again, Z zoom, P pause |
