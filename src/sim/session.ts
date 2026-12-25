@@ -169,7 +169,10 @@ export class Session {
     this.heard = { tail, motor };
     this.servos.step(STEP, clamp(tail[0], t.down, t.up), clamp(tail[1], t.down, t.up), motor);
     const wind = this.weather.around(f.p, f.R, 0.4 * this.bird.span, this.bird.tail.x, this.clock);
-    f.step(STEP, this.servos.angle[0], this.servos.angle[1], this.servos.throttle * this.end, wind);
+    // a crash is over in moments and shakes every part: whole steps would shake it ever harder
+    const parts = f.touch ? 2 : 1;
+    for (let i = 0; i < parts; i++)
+      f.step(STEP / parts, this.servos.angle[0], this.servos.angle[1], this.servos.throttle * this.end, wind);
     this.clock += STEP;
     if (this.phase === "hand") {
       this.hold();
@@ -225,7 +228,7 @@ export class Session {
   private judge(): void {
     const f = this.flight;
     if (this.setup.trees?.(f.p[0], f.p[1], f.p[2])) this.finish("trees");
-    else if (Math.hypot(f.p[0], f.p[1], f.p[2]) > FAR) this.finish("lost");
+    else if (!f.touch && Math.hypot(f.p[0], f.p[1], f.p[2]) > FAR) this.finish("lost");
     else if (f.touch) {
       const still = Math.hypot(f.v[0], f.v[1], f.v[2]) < 0.4 && f.onGround > 0.3;
       if (f.touch.hit > this.bird.breaks) {

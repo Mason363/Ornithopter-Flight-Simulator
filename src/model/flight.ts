@@ -857,7 +857,9 @@ export class Flight {
     const x = w[0] * dt + (b[3] * dt * dt) / 2;
     const y = w[1] * dt + (b[4] * dt * dt) / 2;
     const z = w[2] * dt + (b[5] * dt * dt) / 2;
-    for (let k = 0; k < 3; k++) w[k] = clamp(w[k] + b[3 + k] * dt, -60, 60);
+    // on the ground the grass holds it: without that a motor left on whirls the light body faster and faster
+    const most = this.touch ? 15 : 60;
+    for (let k = 0; k < 3; k++) w[k] = clamp(w[k] + b[3 + k] * dt, -most, most);
     const a = Math.hypot(x, y, z);
     if (a > 1e-12) {
       const s = Math.sin(a) / a;
